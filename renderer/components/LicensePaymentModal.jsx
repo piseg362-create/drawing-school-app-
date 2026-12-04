@@ -117,7 +117,7 @@ export function LicensePaymentModal({ isOpen, onClose, onSuccess }) {
         <div className="p-6 space-y-6">
           <div className="flex justify-between items-center py-3 border-b border-gray-100 dark:border-[#2c3242]">
             <span className="text-gray-600 dark:text-gray-400">Lifetime License</span>
-            <span className="text-xl font-bold text-gray-900 dark:text-white">₹1 (Testing)</span>
+            <span className="text-xl font-bold text-gray-900 dark:text-white">₹11,499</span>
           </div>
 
           <div className="space-y-3">

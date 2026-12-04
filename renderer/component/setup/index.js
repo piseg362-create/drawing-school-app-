@@ -803,7 +803,7 @@ const Index = () => {
                   Lifetime License Activation
                 </span>
                 <span className="text-xl font-bold text-gray-900 dark:text-white">
-                  ₹1 (Testing)
+                  ₹11,499
                 </span>
               </div>
 
