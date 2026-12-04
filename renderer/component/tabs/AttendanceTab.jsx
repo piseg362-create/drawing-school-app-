@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { StudentAttendanceTab } from "./StudentAttendanceTab";
 import { EmployeeAttendanceTab } from "./EmployeeAttendanceTab";
-import { GraduationCap, Users } from "lucide-react";
+import { GraduationCap, Users, ClipboardCheck } from "lucide-react";
 
 export function AttendanceTab() {
   const { t } = useTranslation();
@@ -14,8 +14,8 @@ export function AttendanceTab() {
       {/* Top Level Sub-tab Switcher Pill */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white dark:bg-[#1e222d] p-3.5 rounded-2xl border border-gray-200 dark:border-[#2c3242] shadow-sm transition-colors duration-300">
         <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-[#c1552c] flex items-center justify-center text-lg font-bold">
-            📋
+          <div className="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-[#c1552c] flex items-center justify-center">
+            <ClipboardCheck className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
             <h2 className="font-bold text-sm text-gray-900 dark:text-white tracking-tight">

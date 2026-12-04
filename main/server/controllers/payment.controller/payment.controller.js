@@ -24,7 +24,7 @@ export async function createRazorpayOrder(req, res) {
     });
 
     const options = {
-      amount: 1 * 100, // 1 INR in paise (for production testing)
+      amount: 1 * 100, // 1 INR in paise (for testing)
       currency: "INR",
       receipt: "receipt_" + Date.now(),
     };

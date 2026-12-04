@@ -60,11 +60,18 @@ export function LicensePaymentModal({ isOpen, onClose, onSuccess }) {
              toast.error(verifyData.message || "Verification failed");
            }
         },
-        prefill: {
-          name: "School Admin",
-          email: "admin@example.com",
-          contact: "9999999999"
-        },
+        prefill: (() => {
+          try {
+            const user = JSON.parse(localStorage.getItem("user") || "{}");
+            return {
+              name: user.businessName || user.name || "",
+              email: user.email || "",
+              contact: user.mobile || "",
+            };
+          } catch {
+            return {};
+          }
+        })(),
         theme: {
           color: "#c1552c"
         }
@@ -88,33 +95,6 @@ export function LicensePaymentModal({ isOpen, onClose, onSuccess }) {
       setLoading(false);
     }
   };
-
-  const handleSimulatePayment = async () => {
-    setLoading(true);
-    try {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      const res = await fetchApi("/payment/license", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ simulate: true })
-      });
-      const data = await res.json();
-      if (data.success) {
-        toast.success(data.message || "License activated!");
-        localStorage.removeItem("isDemoMode");
-        if (onSuccess) onSuccess();
-      } else {
-        toast.error(data.message || "Payment failed");
-      }
-    } catch (error) {
-      console.error(error);
-      toast.error("Network error");
-    } finally {
-      setLoading(false);
-      onClose();
-    }
-  };
-
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
@@ -159,17 +139,9 @@ export function LicensePaymentModal({ isOpen, onClose, onSuccess }) {
             ) : (
               <>
                 <CreditCard className="w-5 h-5" />
-                <span>Pay ₹1 with Razorpay</span>
+                <span>Pay with Razorpay</span>
               </>
             )}
-          </button>
-          
-          <button
-            onClick={handleSimulatePayment}
-            disabled={loading}
-            className="w-full py-2 px-4 text-sm font-medium text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition-colors mt-2"
-          >
-            Bypass & Simulate (Testing)
           </button>
         </div>
       </div>

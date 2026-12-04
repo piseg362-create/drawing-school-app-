@@ -6,14 +6,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../component/ui/select";
+} from "@/components/ui/select";
 
 // Category visual language — one accent per spend type, reused across the
 // summary cards and the table badges so the two stay legible together.

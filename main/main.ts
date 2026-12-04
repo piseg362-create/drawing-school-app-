@@ -105,7 +105,7 @@ function startDiskSpaceMonitor() {
 // ------------------------------
 
 if (process.platform === 'win32') {
-  app.setAppUserModelId(isProd ? 'com.my-nextron-app' : 'process.execPath')
+  app.setAppUserModelId(isProd ? 'com.vedayana.drawingpro' : process.execPath)
 }
 
 if (isProd) {
@@ -154,13 +154,22 @@ if (isProd) {
 
   powerSaveBlocker.start('prevent-app-suspension')
 
-  app.setLoginItemSettings({
-    openAtLogin: true,
-  })
+  const devIconPath = path.join(process.cwd(), 'resources', 'icon.png')
+  const prodIconPath = path.join(process.resourcesPath || '', 'icon.png')
+  const windowIcon = fs.existsSync(devIconPath)
+    ? devIconPath
+    : fs.existsSync(prodIconPath)
+    ? prodIconPath
+    : undefined
+
+  if (process.platform === 'darwin' && windowIcon && app.dock) {
+    app.dock.setIcon(windowIcon)
+  }
 
   const mainWindow = createWindow('main', {
     width: 1000,
     height: 600,
+    ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.js'),
       webSecurity: false,
@@ -231,8 +240,6 @@ app.on('window-all-closed', () => {
 
 process.on('uncaughtException', (error) => {
   console.error('Fatal error in Main Process:', error)
-  app.relaunch()
-  app.quit()
 })
 
 app.on('render-process-gone', (event, webContents, details) => {

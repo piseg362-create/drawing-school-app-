@@ -7,14 +7,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../component/ui/select";
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -22,7 +22,7 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import { fetchApi } from "@/lib/api";
 import {
   CheckCircle2,
@@ -277,7 +277,7 @@ export function MessagesTab() {
         <div className="flex items-center space-x-4 w-full sm:w-auto">
           <input
             type="text"
-            placeholder="Search by student or phone..."
+            placeholder={t("Search messages...")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full sm:w-64 bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2 text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:border-[#c1552c] focus:ring-1 focus:ring-[#c1552c] transition-colors"
@@ -314,12 +314,12 @@ export function MessagesTab() {
         <Table>
           <TableHeader>
             <TableRow className="bg-gray-50/50 dark:bg-[#171a22]/50 hover:bg-gray-50/50 dark:hover:bg-[#171a22]/50">
-              <TableHead className="w-24">Message ID</TableHead>
-              <TableHead>Recipient</TableHead>
-              <TableHead>Automation Type</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Timestamp</TableHead>
-              <TableHead className="text-right">Action</TableHead>
+              <TableHead className="w-24">{t("Message ID")}</TableHead>
+              <TableHead>{t("Recipient")}</TableHead>
+              <TableHead>{t("Automation Type")}</TableHead>
+              <TableHead>{t("Status")}</TableHead>
+              <TableHead>{t("Timestamp")}</TableHead>
+              <TableHead className="text-right">{t("Actions")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -407,7 +407,7 @@ export function MessagesTab() {
 
       {/* Message Delivery & Log Details Modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-6 sm:p-7">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-6 sm:p-7">
           {selectedMessage && (
             (() => {
               const formattedStatus = getStatusFormat(selectedMessage.status);

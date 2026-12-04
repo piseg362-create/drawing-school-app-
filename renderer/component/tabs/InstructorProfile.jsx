@@ -192,13 +192,18 @@ export function InstructorProfile({ instructor, onBack }) {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex items-center space-x-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-        <button onClick={onBack} className="p-2 hover:bg-gray-100 dark:hover:bg-[#2c3242] rounded-full text-gray-500 transition-colors">
+      <div className="flex flex-wrap items-center gap-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back"
+          className="p-2 hover:bg-gray-100 dark:hover:bg-[#2c3242] rounded-full text-gray-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c]"
+        >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <div className="flex-1 flex justify-between items-center">
+        <div className="flex-1 flex flex-wrap justify-between items-center gap-3 min-w-0">
           <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 rounded-full flex items-center justify-center text-lg font-bold capitalize">
+            <div className="w-12 h-12 bg-orange-100 dark:bg-orange-900/30 text-[#c1552c] rounded-full flex items-center justify-center text-lg font-bold capitalize shrink-0">
               {instructor.name.charAt(0)}
             </div>
             <div>
@@ -206,17 +211,13 @@ export function InstructorProfile({ instructor, onBack }) {
               <p className="text-sm text-gray-500 flex items-center"><Phone className="w-3.5 h-3.5 mr-1" /> {instructor.mobile}</p>
             </div>
           </div>
-          <div className="flex items-center space-x-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <span className={`px-3 py-1 rounded-full text-xs font-bold ${
               instructor.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
             }`}>
               {instructor.isActive ? "Active" : "Inactive"}
             </span>
-            <div className="hidden sm:flex items-center space-x-2 border-l border-gray-200 dark:border-[#3c445a] pl-3 ml-1">
-              <button className="flex items-center space-x-1.5 px-3 py-1.5 bg-green-50 hover:bg-green-100 dark:bg-green-900/20 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 rounded-lg text-xs font-semibold transition-colors">
-                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
-                <span>WhatsApp</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2 sm:border-l sm:border-gray-200 dark:sm:border-[#3c445a] sm:pl-3">
               <button
                 type="button"
                 onClick={() => setIsExtraPaymentModalOpen(true)}
@@ -228,7 +229,7 @@ export function InstructorProfile({ instructor, onBack }) {
               <button
                 type="button"
                 onClick={() => setIsPayrollModalOpen(true)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/20 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-400 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-[#c1552c] hover:bg-[#a64724] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer shadow-xs"
               >
                 <Wallet className="w-3.5 h-3.5" />
                 <span>Issue Payment</span>
@@ -286,8 +287,8 @@ export function InstructorProfile({ instructor, onBack }) {
         <div className="space-y-6 lg:col-span-1">
           {/* Job Details */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <Briefcase className="w-4 h-4 mr-2 text-indigo-500" /> Employee Info
+            <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
+              <Briefcase className="w-4 h-4 mr-2 text-[#c1552c]" /> Employee Info
             </h3>
             <div className="space-y-4">
               <div>
@@ -306,18 +307,18 @@ export function InstructorProfile({ instructor, onBack }) {
           </div>
 
           {/* Payroll Lifecycle Action */}
-          <div className="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-900/10 dark:to-purple-900/10 p-6 rounded-xl border border-indigo-100 dark:border-indigo-900/20 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 right-0 p-4 opacity-10">
+          <div className="bg-gradient-to-br from-orange-50 to-amber-50 dark:from-[#c1552c]/10 dark:to-amber-950/10 p-6 rounded-xl border border-orange-100 dark:border-[#c1552c]/25 shadow-sm relative overflow-hidden">
+            <div className="absolute top-0 right-0 p-4 opacity-10 text-[#c1552c]">
               <Wallet className="w-24 h-24" />
             </div>
-            <h3 className="text-sm font-bold text-indigo-900 dark:text-indigo-300 mb-2 relative z-10">Manage Payroll Cycle</h3>
-            <p className="text-xs text-indigo-700/70 dark:text-indigo-400/70 mb-4 relative z-10">
+            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-2 relative z-10">Manage Payroll Cycle</h3>
+            <p className="text-xs text-gray-600 dark:text-[#a8967b] mb-4 relative z-10">
               Track advances, calculate deductions, and add extra bonuses for this month.
             </p>
             <button
               type="button"
               onClick={() => setIsPayrollModalOpen(true)}
-              className="w-full relative z-10 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold py-2.5 rounded-lg shadow-sm transition-colors cursor-pointer"
+              className="w-full relative z-10 bg-[#c1552c] hover:bg-[#a64724] text-white text-sm font-semibold py-2.5 rounded-lg shadow-sm transition-colors cursor-pointer"
             >
               Open Payroll Calculator
             </button>
@@ -329,20 +330,20 @@ export function InstructorProfile({ instructor, onBack }) {
           
           {/* Payment History / Lifecycle */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
-                <FileText className="w-4 h-4 mr-2 text-indigo-500" /> Recent Payment History
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
+              <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
+                <FileText className="w-4 h-4 mr-2 text-[#c1552c]" /> Recent Payment History
               </h3>
               <div className="flex items-center space-x-2">
                 <button
                   type="button"
                   onClick={() => setIsExtraPaymentModalOpen(true)}
-                  className="flex items-center text-xs font-semibold text-white bg-[#c1552c] hover:bg-[#a84723] px-3 py-1.5 rounded transition-colors shadow-sm"
+                  className="flex items-center text-xs font-semibold text-white bg-[#c1552c] hover:bg-[#a84723] px-3 py-1.5 rounded-lg transition-colors shadow-sm cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 mr-1" />
                   Add Advance / Bonus
                 </button>
-                <button onClick={exportPDF} className="flex items-center text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded transition-colors shadow-sm">
+                <button type="button" onClick={exportPDF} className="flex items-center text-xs font-semibold text-gray-700 dark:text-[#cfd3da] bg-gray-100 hover:bg-gray-200 dark:bg-[#2c3242] dark:hover:bg-[#3a3d45] px-3 py-1.5 rounded-lg transition-colors shadow-sm cursor-pointer">
                   <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
                   Export PDF
                 </button>
@@ -404,8 +405,8 @@ export function InstructorProfile({ instructor, onBack }) {
           {/* Assigned Students */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
-                <Users className="w-4 h-4 mr-2 text-indigo-500" /> Current Students
+              <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
+                <Users className="w-4 h-4 mr-2 text-[#c1552c]" /> Current Students
               </h3>
             </div>
             

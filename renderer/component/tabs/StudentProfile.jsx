@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { ArrowLeft, User, Phone, Calendar, CreditCard, Car, UserCheck, Clock, MapPin, Receipt, CheckCircle, CircleDashed, Send } from "lucide-react";
 import { fetchApi } from "../../lib/api";
 import jsPDF from "jspdf";
@@ -7,6 +8,7 @@ import { toast } from "sonner";
 import { SendLicenseTestModal } from "./SendLicenseTestModal";
 
 export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
+  const { t } = useTranslation();
   const [student, setStudent] = useState(initialStudent);
   const [schedules, setSchedules] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -242,13 +244,18 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Header */}
-      <div className="flex items-center space-x-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-        <button onClick={onBack} className="p-2 hover:bg-gray-100 dark:hover:bg-[#2c3242] rounded-full text-gray-500 transition-colors">
+      <div className="flex flex-wrap items-center gap-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label={t("Back")}
+          className="p-2 hover:bg-gray-100 dark:hover:bg-[#2c3242] rounded-full text-gray-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c]"
+        >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <div className="flex-1 flex justify-between items-center">
+        <div className="flex-1 flex flex-wrap justify-between items-center gap-3 min-w-0">
           <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-full flex items-center justify-center text-lg font-bold capitalize">
+            <div className="w-12 h-12 bg-orange-100 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-full flex items-center justify-center text-lg font-bold capitalize shrink-0">
               {student.name.charAt(0)}
             </div>
             <div>
@@ -256,7 +263,7 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
               <p className="text-sm text-gray-500 flex items-center"><Phone className="w-3.5 h-3.5 mr-1" /> {student.mobile}</p>
             </div>
           </div>
-          <div className="flex items-center space-x-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <span className={`px-3 py-1 rounded-full text-xs font-bold ${
               student.Enrollment_status === 'Active' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' :
               student.Enrollment_status === 'Completed' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' :
@@ -264,30 +271,26 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
             }`}>
               {student.Enrollment_status}
             </span>
-            <div className="hidden sm:flex items-center space-x-2 border-l border-gray-200 dark:border-[#3c445a] pl-3 ml-1">
+            <div className="flex flex-wrap items-center gap-2 sm:border-l sm:border-gray-200 dark:sm:border-[#3c445a] sm:pl-3">
               <button
                 type="button"
                 onClick={() => setIsLicenseModalOpen(true)}
-                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   student.licenseTestDate
                     ? "bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
                     : "bg-orange-50 hover:bg-orange-100 dark:bg-[#c1552c]/15 dark:hover:bg-[#c1552c]/25 text-[#c1552c] border border-orange-200/60 dark:border-[#c1552c]/30"
                 }`}
               >
                 <Car className="w-3.5 h-3.5" />
-                <span>{student.licenseTestDate ? "Test: " + new Date(student.licenseTestDate).toLocaleDateString() : "Schedule License Test"}</span>
+                <span>{student.licenseTestDate ? `${t("Test Date")}: ${new Date(student.licenseTestDate).toLocaleDateString()}` : t("Schedule License Test")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsLicenseModalOpen(true)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-green-50 hover:bg-green-100 dark:bg-green-900/20 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 rounded-lg text-xs font-semibold transition-colors"
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-green-50 hover:bg-green-100 dark:bg-green-900/20 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
               >
                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
                 <span>WhatsApp</span>
-              </button>
-              <button className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/20 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-400 rounded-lg text-xs font-semibold transition-colors">
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>Log Payment</span>
               </button>
             </div>
           </div>
@@ -300,26 +303,26 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
         <div className="space-y-6 lg:col-span-1">
           {/* Course Details & Status Pie Chart */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <Calendar className="w-4 h-4 mr-2 text-indigo-500" /> Course Status
+            <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
+              <Calendar className="w-4 h-4 mr-2 text-[#c1552c]" /> {t("Course Status")}
             </h3>
             <div className="flex items-center justify-between">
               <div className="space-y-4">
                 <div>
-                  <p className="text-xs text-gray-500 dark:text-[#8a8d96] mb-1">Package Selected</p>
+                  <p className="text-xs text-gray-500 dark:text-[#8a8d96] mb-1">{t("Package Selected")}</p>
                   <p className="font-medium text-gray-900 dark:text-[#f2e9de] max-w-[140px] truncate" title={student.package_name}>{student.package_name || "N/A"}</p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <p className="text-[10px] uppercase text-gray-500 dark:text-[#8a8d96] mb-0.5">Start Date</p>
+                    <p className="text-[10px] uppercase text-gray-500 dark:text-[#8a8d96] mb-0.5">{t("Start Date")}</p>
                     <p className="text-xs font-semibold text-gray-900 dark:text-[#f2e9de]">
-                      {student.Course_Start_date ? new Date(student.Course_Start_date).toLocaleDateString() : "Pending"}
+                      {student.Course_Start_date ? new Date(student.Course_Start_date).toLocaleDateString() : t("Pending")}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase text-gray-500 dark:text-[#8a8d96] mb-0.5">End Date</p>
+                    <p className="text-[10px] uppercase text-gray-500 dark:text-[#8a8d96] mb-0.5">{t("End Date")}</p>
                     <p className="text-xs font-semibold text-gray-900 dark:text-[#f2e9de]">
-                      {student.Course_End_Date ? new Date(student.Course_End_Date).toLocaleDateString() : "Pending"}
+                      {student.Course_End_Date ? new Date(student.Course_End_Date).toLocaleDateString() : t("Pending")}
                     </p>
                   </div>
                 </div>
@@ -337,13 +340,13 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                     strokeWidth="6" 
                     strokeDasharray={circumference} 
                     strokeDashoffset={strokeDashoffset}
-                    className="stroke-indigo-500 transition-all duration-1000 ease-out" 
+                    className="stroke-[#c1552c] transition-all duration-1000 ease-out" 
                     strokeLinecap="round" 
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                   <span className="text-xl font-bold text-gray-900 dark:text-white leading-none">{courseProgress}%</span>
-                  <span className="text-[9px] text-gray-500 font-medium uppercase mt-1 tracking-widest">Done</span>
+                  <span className="text-[9px] text-gray-500 font-medium uppercase mt-1 tracking-widest">{t("Done")}</span>
                 </div>
               </div>
             </div>
@@ -351,8 +354,8 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
 
           {/* Assignments */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <UserCheck className="w-4 h-4 mr-2 text-indigo-500" /> Assignments
+            <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
+              <UserCheck className="w-4 h-4 mr-2 text-[#c1552c]" /> {t("Assignments")}
             </h3>
             <div className="space-y-4">
               <div className="flex items-center space-x-3 p-3 bg-gray-50 dark:bg-[#252a38] rounded-lg border border-gray-100 dark:border-[#2c3242]">
@@ -427,47 +430,6 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
               <span>{student.licenseTestDate ? "Resend Test Date Alert" : "Schedule & Send Test Date"}</span>
             </button>
           </div>
-
-          {/* Documents Checklist (Mock UI) */}
-          <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <CheckCircle className="w-4 h-4 mr-2 text-indigo-500" /> Documents Checklist
-            </h3>
-            <div className="space-y-3">
-              <label className="flex items-center space-x-3 cursor-pointer group">
-                <input type="checkbox" defaultChecked className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-[#252a38] dark:border-[#3c445a]" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-white transition-colors">Learner's License</span>
-              </label>
-              <label className="flex items-center space-x-3 cursor-pointer group">
-                <input type="checkbox" defaultChecked className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-[#252a38] dark:border-[#3c445a]" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-white transition-colors">ID Proof Submitted</span>
-              </label>
-              <label className="flex items-center space-x-3 cursor-pointer group">
-                <input type="checkbox" className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-[#252a38] dark:border-[#3c445a]" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-white transition-colors">Theory Test Passed</span>
-              </label>
-              <label className="flex items-center space-x-3 cursor-pointer group">
-                <input type="checkbox" className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 dark:bg-[#252a38] dark:border-[#3c445a]" />
-                <span className="text-sm text-gray-700 dark:text-gray-300 group-hover:text-gray-900 dark:group-hover:text-white transition-colors">Final Road Test Passed</span>
-              </label>
-            </div>
-          </div>
-          
-          {/* Internal Notes */}
-          <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <svg className="w-4 h-4 mr-2 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
-              Internal Notes
-            </h3>
-            <textarea 
-              className="w-full h-24 p-3 bg-gray-50 dark:bg-[#252a38] border border-gray-200 dark:border-[#3c445a] rounded-lg text-sm text-gray-700 dark:text-gray-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-none transition-colors"
-              placeholder="Add private notes about this student's progress..."
-            ></textarea>
-            <div className="mt-2 flex justify-end">
-              <button className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 transition-colors">Save Note</button>
-            </div>
-          </div>
-          
         </div>
 
         {/* Right Column: Payments & Schedule */}
@@ -476,23 +438,24 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
           {/* Payment Overview */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
-                <Receipt className="w-4 h-4 mr-2 text-indigo-500" /> Payment Summary
+              <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
+                <Receipt className="w-4 h-4 mr-2 text-[#c1552c]" /> {t("Payment Summary")}
               </h3>
               <div className="flex items-center space-x-2">
                 {student.remaining_amount > 0 && (
                   <button 
+                    type="button"
                     onClick={markDueCompleted} 
                     disabled={isMarkingPaid}
-                    className="flex items-center text-xs font-semibold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:hover:bg-emerald-900/50 px-3 py-1.5 rounded transition-colors shadow-sm disabled:opacity-50"
+                    className="flex items-center text-xs font-semibold text-emerald-700 bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:hover:bg-emerald-900/50 px-3 py-1.5 rounded-lg transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
                   >
                     <CheckCircle className="w-3.5 h-3.5 mr-1.5" />
-                    {isMarkingPaid ? "Updating..." : "Mark Paid"}
+                    {isMarkingPaid ? t("Updating...") : t("Mark Paid")}
                   </button>
                 )}
-                <button onClick={printReceipt} className="flex items-center text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded transition-colors shadow-sm">
+                <button type="button" onClick={printReceipt} className="flex items-center text-xs font-semibold text-white bg-[#c1552c] hover:bg-[#a64724] px-3 py-1.5 rounded-lg transition-colors shadow-sm cursor-pointer">
                   <svg className="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
-                  Print Receipt
+                  {t("Print Receipt")}
                 </button>
               </div>
             </div>
@@ -527,18 +490,18 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
 
           {/* Timetable / Schedule */}
           <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
-              <Clock className="w-4 h-4 mr-2 text-indigo-500" /> Assigned Batches
+            <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] mb-4 flex items-center uppercase tracking-wider text-xs">
+              <Clock className="w-4 h-4 mr-2 text-[#c1552c]" /> {t("Assigned Batches")}
             </h3>
             
             {loading ? (
-              <p className="text-sm text-gray-500">Loading schedules...</p>
+              <p className="text-sm text-gray-500">{t("Loading schedules...")}</p>
             ) : schedules.length > 0 ? (
               <div className="space-y-3">
                 {schedules.map(sch => (
                   <div key={sch.id} className="flex items-center justify-between p-3 border border-gray-100 dark:border-[#2c3242] rounded-lg bg-gray-50 dark:bg-[#252a38]">
                     <div className="flex items-center space-x-3">
-                      <div className="bg-white dark:bg-[#1e222d] p-2 rounded-md border border-gray-200 dark:border-[#3c445a] text-indigo-600">
+                      <div className="bg-white dark:bg-[#1e222d] p-2 rounded-md border border-gray-200 dark:border-[#3c445a] text-[#c1552c]">
                         <Clock className="w-4 h-4" />
                       </div>
                       <div>

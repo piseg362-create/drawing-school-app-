@@ -1,4 +1,5 @@
 import prisma, { als } from "../../config/database.js";
+import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
 
 export async function createStudent(req, res) {
   try {
@@ -177,6 +178,16 @@ export async function createStudent(req, res) {
 
       const tokenRecord = await tx.whatsAppToken.findFirst();
       const preferredLanguage = tokenRecord?.defaultLanguage || req.body.whatsappLanguage || req.body.language || "mr";
+      const sendingBlock = await getWhatsAppSendingBlockReason(tx, tokenRecord);
+
+      if (sendingBlock.blocked) {
+        console.log(`🛑 Skipping student WhatsApp queue: ${sendingBlock.reason}`);
+        return {
+          student,
+          schedule,
+          skippedWhatsAppReason: sendingBlock.reason,
+        };
+      }
 
       // 3. Find WhatsApp template (Approved Onboarding)
       let template = await tx.whatsAppTemplate.findFirst({

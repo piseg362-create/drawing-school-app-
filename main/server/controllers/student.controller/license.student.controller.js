@@ -1,4 +1,5 @@
 import prisma from "../../config/database.js";
+import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
 
 const TEMPLATE_BODIES = {
   en: "Driving License Test Schedule Notification\n\nHello {{1}},\n\nYour RTO Driving License Test has been scheduled by {{2}}.\n\nTest Date: {{3}}\nReporting Time: {{4}}\nLocation / Track: {{5}}\nDocuments Required: {{6}}\n\nPlease reach 15 minutes before your scheduled time. Drive safely and all the best!\n\nRegards,\n{{2}} Team.",
@@ -107,22 +108,28 @@ export async function sendLicenseTestSchedule(req, res) {
       { type: "text", text: String(documents || "Original Learning License, Aadhaar Card") },
     ];
 
-    // 8. Queue Message
-    const queuedMessage = await prisma.messageQueue.create({
-      data: {
-        templateId: template.id,
-        recipient: formattedMobile,
-        status: "PENDING",
-        variables: {
-          components: [
-            {
-              type: "body",
-              parameters,
-            },
-          ],
+    // 8. Queue Message (only if Switch Off Mode / Safe Mode budget is not blocking)
+    const sendingBlock = await getWhatsAppSendingBlockReason(prisma);
+    let queuedMessage = null;
+    if (!sendingBlock.blocked) {
+      queuedMessage = await prisma.messageQueue.create({
+        data: {
+          templateId: template.id,
+          recipient: formattedMobile,
+          status: "PENDING",
+          variables: {
+            components: [
+              {
+                type: "body",
+                parameters,
+              },
+            ],
+          },
         },
-      },
-    });
+      });
+    } else {
+      console.log(`🛑 Skipping license test WhatsApp queue: ${sendingBlock.reason}`);
+    }
 
     // 9. Generate direct WhatsApp Web/App fallback URL
     let plainTextMessage = templateBody
@@ -143,10 +150,12 @@ export async function sendLicenseTestSchedule(req, res) {
 
     return res.status(200).json({
       status: true,
-      message: "License test schedule notification queued successfully",
+      message: sendingBlock.blocked
+        ? `License test schedule saved (${sendingBlock.reason} Automated WhatsApp message was not queued.)`
+        : "License test schedule notification queued successfully",
       data: {
         student: updatedStudent,
-        messageId: queuedMessage.id,
+        messageId: queuedMessage?.id || null,
         formattedDate,
         testTime,
         location,

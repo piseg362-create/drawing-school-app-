@@ -8,7 +8,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -17,14 +17,14 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../component/ui/select";
+} from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,7 +49,7 @@ import { StudentProfile } from "./StudentProfile";
 import { SendLicenseTestModal } from "./SendLicenseTestModal";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
-export function StudentsTab() {
+export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
   const { t } = useTranslation();
 
   // Step State
@@ -88,6 +88,16 @@ export function StudentsTab() {
   const [licenseTestStudent, setLicenseTestStudent] = useState(null);
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
+
+  useEffect(() => {
+    if (initialAction === "new-student") {
+      setIsEditing(false);
+      setEditId(null);
+      setStep(1);
+      setIsOpen(true);
+      onActionHandled?.();
+    }
+  }, [initialAction, onActionHandled]);
 
   useEffect(() => {
     const handler = setTimeout(() => {
@@ -211,11 +221,41 @@ export function StudentsTab() {
         const resData = await res.json();
 
         if (res.status === 200 || resData?.status === 200) {
+          const packages = resData?.data?.existingPackage || [];
+          const instructors = resData?.data?.existingInstructor || [];
+          const cars = resData?.data?.existCar || [];
+
           setSupportData({
-            packages: resData?.data?.existingPackage || [],
-            instructors: resData?.data?.existingInstructor || [],
-            cars: resData?.data?.existCar || [],
+            packages,
+            instructors,
+            cars,
           });
+
+          if (!isEditing) {
+            setFormData((prev) => {
+              const updates = {};
+
+              if (packages.length === 1 && !prev.packageId) {
+                updates.package_name = packages[0].name;
+                updates.packageId = packages[0].id;
+                updates.Total_amount = packages[0].price;
+              }
+
+              if (instructors.length === 1 && !prev.instructorId) {
+                updates.Assigned_Instructor = instructors[0].name;
+                updates.instructorId = instructors[0].id;
+              }
+
+              if (cars.length === 1 && !prev.Assigned_car_id) {
+                updates.Assigned_car_name = cars[0].model || cars[0].name;
+                updates.Assigned_car_id = cars[0].id;
+              }
+
+              return Object.keys(updates).length > 0
+                ? { ...prev, ...updates }
+                : prev;
+            });
+          }
         }
       } catch (error) {
         console.error("Failed to fetch support data:", error);
@@ -225,7 +265,7 @@ export function StudentsTab() {
     if (isOpen) {
       loadSupportData();
     }
-  }, [isOpen]);
+  }, [isOpen, isEditing]);
 
   // Handle final submission using TanStack Mutation
   const addStudentMutation = useMutation({
@@ -404,7 +444,7 @@ export function StudentsTab() {
               <span>+ {t("Add Student")}</span>
             </button>
           </DialogTrigger>
-          <DialogContent className="max-w-2xl transition-all duration-300">
+          <DialogContent className="sm:max-w-2xl transition-all duration-300">
             <DialogHeader>
               <DialogTitle>
                 {isEditing ? "Edit Student" : "Add New Student"}

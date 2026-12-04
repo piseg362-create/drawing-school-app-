@@ -12,13 +12,13 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   Check,
   X,
@@ -35,6 +35,7 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
+  GraduationCap,
 } from "lucide-react";
 
 export function StudentAttendanceTab() {
@@ -218,7 +219,7 @@ export function StudentAttendanceTab() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-[#1e222d] p-5 rounded-2xl border border-gray-200 dark:border-[#2c3242] shadow-sm transition-colors duration-300">
         <div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2">
-            <span>📋</span>
+            <GraduationCap className="w-5 h-5 text-[#c1552c]" aria-hidden="true" />
             <span>{t("Student Attendance")}</span>
           </h1>
           <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">

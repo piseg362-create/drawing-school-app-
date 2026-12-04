@@ -40,18 +40,53 @@ export async function getDashboardData(req, res) {
     const formattedTotal = formatter.format(totalPackageValue);
     const collectionRate = totalPackageValue > 0 ? Math.round((totalSettled / totalPackageValue) * 100) : 0;
 
-    // 5. Weekly classes activity (Mock or derived from CalendarEvent if available)
-    // Since Schedule doesn't hold history, we will return some sample data or try to get it from CalendarEvent
-    // For now, let's keep the mock data for the chart, as there is no historical attendance log easily queried.
-    const weeklyActivity = [
-      { day: "Mon", classes: 12 },
-      { day: "Tue", classes: 18 },
-      { day: "Wed", classes: 15 },
-      { day: "Thu", classes: 24 },
-      { day: "Fri", classes: 20 },
-      { day: "Sat", classes: 32 },
-      { day: "Sun", classes: 28 },
-    ];
+    // 5. Weekly classes activity (derived from StudentAttendance PRESENT records for this week & last week)
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dayOfWeek = startOfToday.getDay(); // 0 (Sun) - 6 (Sat)
+    const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const thisWeekStart = new Date(startOfToday);
+    thisWeekStart.setDate(startOfToday.getDate() - diffToMonday);
+    const lastWeekStart = new Date(thisWeekStart);
+    lastWeekStart.setDate(thisWeekStart.getDate() - 7);
+    const nextWeekStart = new Date(thisWeekStart);
+    nextWeekStart.setDate(thisWeekStart.getDate() + 7);
+
+    const dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const thisWeekCounts = [0, 0, 0, 0, 0, 0, 0];
+    const lastWeekCounts = [0, 0, 0, 0, 0, 0, 0];
+
+    const attendanceRecords = await prisma.studentAttendance.findMany({
+      where: {
+        status: "PRESENT",
+        date: {
+          gte: lastWeekStart,
+          lt: nextWeekStart,
+        },
+      },
+      select: { date: true },
+    });
+
+    for (const rec of attendanceRecords) {
+      const recDate = new Date(rec.date);
+      const recDayStart = new Date(recDate.getFullYear(), recDate.getMonth(), recDate.getDate());
+      const jsDay = recDayStart.getDay();
+      const idx = jsDay === 0 ? 6 : jsDay - 1;
+      if (recDayStart >= thisWeekStart) {
+        thisWeekCounts[idx] += 1;
+      } else if (recDayStart >= lastWeekStart) {
+        lastWeekCounts[idx] += 1;
+      }
+    }
+
+    const weeklyActivity = dayLabels.map((day, i) => ({
+      day,
+      classes: thisWeekCounts[i],
+    }));
+    const lastWeekActivity = dayLabels.map((day, i) => ({
+      day,
+      classes: lastWeekCounts[i],
+    }));
 
     // 6. Enrich today's schedules
     const studentIds = schedules.map(s => s.student_id).filter(Boolean);
@@ -105,7 +140,6 @@ export async function getDashboardData(req, res) {
     }, []);
 
     // 7. WhatsApp Automation & Meta Spend Analytics
-    const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const totalSent = await prisma.messageQueue.count({
@@ -209,6 +243,166 @@ export async function getDashboardData(req, res) {
       verifiedName: token?.verifiedName || null,
     };
 
+    // 8. Dynamic "Needs Attention" action items
+    const attentionItems = [];
+    const sevenDaysFromNow = new Date(startOfToday);
+    sevenDaysFromNow.setDate(startOfToday.getDate() + 7);
+    const threeDaysFromNow = new Date(startOfToday);
+    threeDaysFromNow.setDate(startOfToday.getDate() + 3);
+
+    const formatShortDate = (d) =>
+      new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+
+    // 8a. Upcoming or overdue vehicle maintenance
+    const dueMaintenance = await prisma.maintenanceItem.findMany({
+      where: {
+        nextServiceDate: {
+          lte: sevenDaysFromNow,
+        },
+      },
+      include: {
+        car: { select: { name: true, car_Number: true } },
+        maintenanceSchedule: {
+          include: {
+            car: { select: { name: true, car_Number: true } },
+          },
+        },
+      },
+      orderBy: { nextServiceDate: "asc" },
+      take: 2,
+    });
+
+    for (const item of dueMaintenance) {
+      const carObj = item.car || item.maintenanceSchedule?.car;
+      const carLabel = carObj?.name
+        ? `${carObj.name}${carObj.car_Number ? ` (${carObj.car_Number})` : ""}`
+        : "Vehicle";
+      const serviceType = String(item.type || "SERVICE")
+        .replace(/_/g, " ")
+        .toLowerCase()
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      const isOverdue = item.nextServiceDate && new Date(item.nextServiceDate) < startOfToday;
+
+      attentionItems.push({
+        id: `maint-${item.id}`,
+        severity: isOverdue ? "red" : "yellow",
+        title: `${carLabel} ${isOverdue ? "overdue" : "due"} for ${serviceType}`,
+        subtitle: item.nextServiceDate
+          ? `${isOverdue ? "Due since" : "Scheduled for"} ${formatShortDate(item.nextServiceDate)}`
+          : "Maintenance attention required",
+        actionLabel: "Schedule Service",
+        targetTab: "vehicles",
+      });
+    }
+
+    // 8b. Pending / overdue student fee payments
+    const studentsWithDue = students.filter((s) => (s.remaining_amount || 0) > 0);
+    const overdueFeeStudents = studentsWithDue
+      .filter((s) => s.reminderDate && new Date(s.reminderDate) <= now)
+      .sort((a, b) => new Date(a.reminderDate) - new Date(b.reminderDate));
+
+    if (overdueFeeStudents.length > 0) {
+      const top = overdueFeeStudents[0];
+      attentionItems.push({
+        id: `fee-overdue-${top.id}`,
+        severity: "red",
+        title:
+          overdueFeeStudents.length === 1
+            ? `${top.name} has ${formatter.format(top.remaining_amount)} overdue`
+            : `${overdueFeeStudents.length} students have overdue fee reminders`,
+        subtitle:
+          overdueFeeStudents.length === 1
+            ? `Reminder due since ${formatShortDate(top.reminderDate)}`
+            : `${top.name} (${formatter.format(top.remaining_amount)}) and ${overdueFeeStudents.length - 1} more`,
+        actionLabel: "Collect Fee",
+        targetTab: "students",
+      });
+    } else if (studentsWithDue.length > 0) {
+      const highestDue = [...studentsWithDue].sort(
+        (a, b) => (b.remaining_amount || 0) - (a.remaining_amount || 0)
+      )[0];
+      attentionItems.push({
+        id: "fee-pending",
+        severity: "yellow",
+        title: `${studentsWithDue.length} student${studentsWithDue.length > 1 ? "s" : ""} with pending fees`,
+        subtitle: `${formattedPending} total due (highest: ${highestDue.name} — ${formatter.format(highestDue.remaining_amount)})`,
+        actionLabel: "View Fees",
+        targetTab: "students",
+      });
+    }
+
+    // 8c. Upcoming license tests or courses finishing soon
+    const upcomingTests = students
+      .filter(
+        (s) =>
+          s.licenseTestDate &&
+          new Date(s.licenseTestDate) >= startOfToday &&
+          new Date(s.licenseTestDate) <= sevenDaysFromNow &&
+          s.licenseTestStatus !== "PASSED"
+      )
+      .sort((a, b) => new Date(a.licenseTestDate) - new Date(b.licenseTestDate));
+
+    if (upcomingTests.length > 0) {
+      attentionItems.push({
+        id: "upcoming-tests",
+        severity: "blue",
+        title: `${upcomingTests.length} RTO license test${upcomingTests.length > 1 ? "s" : ""} this week`,
+        subtitle: `Next: ${upcomingTests[0].name} on ${formatShortDate(upcomingTests[0].licenseTestDate)}`,
+        actionLabel: "View Students",
+        targetTab: "students",
+      });
+    } else {
+      const finishingCourses = students.filter(
+        (s) =>
+          s.Course_End_Date &&
+          new Date(s.Course_End_Date) <= threeDaysFromNow &&
+          String(s.Enrollment_status || "").toUpperCase() !== "COMPLETED"
+      );
+      if (finishingCourses.length > 0) {
+        attentionItems.push({
+          id: "finishing-courses",
+          severity: "blue",
+          title: `${finishingCourses.length} student${finishingCourses.length > 1 ? "s" : ""} finishing course`,
+          subtitle: `${finishingCourses[0].name}${finishingCourses.length > 1 ? ` and ${finishingCourses.length - 1} more` : ""} ready for completion review`,
+          actionLabel: "View Details",
+          targetTab: "students",
+        });
+      }
+    }
+
+    // 8d. Failed WhatsApp messages or paused messaging state
+    if (failedCount > 0) {
+      attentionItems.push({
+        id: "wa-failed",
+        severity: "red",
+        title: `${failedCount} WhatsApp message${failedCount > 1 ? "s" : ""} failed or cancelled`,
+        subtitle: "Inspect delivery errors or retry in Message Logs.",
+        actionLabel: "View Logs",
+        targetTab: "messages",
+      });
+    } else if (token?.switchOffMode) {
+      attentionItems.push({
+        id: "wa-switchoff",
+        severity: "yellow",
+        title: "WhatsApp Switch Off Mode is ON",
+        subtitle: "Automated student WhatsApp notifications are paused.",
+        actionLabel: "WhatsApp Setup",
+        targetTab: "whatsapp",
+      });
+    } else if (
+      token?.safeMode &&
+      Number(monthCostINR) >= (Number(token.monthlyBudget) || 150)
+    ) {
+      attentionItems.push({
+        id: "wa-budget",
+        severity: "yellow",
+        title: "Safe Mode monthly budget reached",
+        subtitle: `Spent ₹${monthCostINR} of ₹${Number(token.monthlyBudget) || 150} cap.`,
+        actionLabel: "Manage Budget",
+        targetTab: "whatsapp",
+      });
+    }
+
     res.json({
       success: true,
       data: {
@@ -220,9 +414,12 @@ export async function getDashboardData(req, res) {
         pendingAmount: formattedPending,
         totalAmount: formattedTotal,
         collectionRate,
+        studentsWithDueCount: studentsWithDue.length,
         weeklyActivity,
+        lastWeekActivity,
         todaySchedules: enrichedSchedules,
         whatsappStats,
+        attentionItems,
       },
     });
 

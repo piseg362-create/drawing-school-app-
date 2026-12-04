@@ -5,7 +5,8 @@ import { AsyncLocalStorage } from 'async_hooks';
 import path from 'path';
 import * as electron from 'electron';
 
-export const als = new AsyncLocalStorage();
+const globalForAls = globalThis;
+export const als = globalForAls.__ALS__ ?? (globalForAls.__ALS__ = new AsyncLocalStorage());
 
 export const MULTI_TENANT_MODELS = new Set([
   'PaymentTaken',
@@ -233,7 +234,11 @@ const prismaClientSingleton = () => {
         async update({ model, operation, args, query }) {
           if (MULTI_TENANT_MODELS.has(model)) {
             const systemId = als.getStore();
-            if (systemId && systemId !== '__BYPASS_TENANT__') {
+            if (systemId === '__BYPASS_TENANT__') {
+              // Bypass tenant check — allow unconditional update (used by settings controller)
+              return query(args);
+            }
+            if (systemId) {
               const whereCondition = model === 'WhatsAppToken'
                 ? { ...args.where, OR: [{ systemID: systemId }, { schoolId: systemId }] }
                 : { ...args.where, systemID: systemId };
@@ -241,6 +246,17 @@ const prismaClientSingleton = () => {
                 where: whereCondition
               });
               if (!existing) {
+                if (model === 'WhatsAppToken') {
+                  const tokenExists = await baseClient.whatsAppToken.findFirst({
+                    where: args.where
+                  });
+                  if (tokenExists) {
+                    if (args.data && args.data.systemID !== undefined) {
+                      delete args.data.systemID;
+                    }
+                    return query(args);
+                  }
+                }
                 throw new Error(`Record not found or access denied`);
               }
               if (args.data && args.data.systemID !== undefined) {
@@ -272,6 +288,17 @@ const prismaClientSingleton = () => {
                 where: { ...args.where, systemID: systemId }
               });
               if (!existing) {
+                if (model === 'WhatsAppToken') {
+                  const tokenExists = await baseClient.whatsAppToken.findFirst({
+                    where: args.where
+                  });
+                  if (tokenExists) {
+                    if (args.data && args.data.systemID !== undefined) {
+                      delete args.data.systemID;
+                    }
+                    return query(args);
+                  }
+                }
                 throw new Error(`Record not found or access denied`);
               }
             }

@@ -1,18 +1,28 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { useTheme } from "next-themes";
 import { ThemeToggle } from "../../component/theme/ThemeToggle";
 import { CarLoader, CarLoaderCompact } from "../../component/loader/CarLoader";
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../component/ui/table";
+  LayoutDashboard,
+  Users,
+  ClipboardCheck,
+  UserCheck,
+  Car,
+  Package,
+  Clock,
+  CalendarDays,
+  MessageSquare,
+  Link2,
+  Settings,
+  Menu,
+  X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LogOut,
+  BellRing,
+} from "lucide-react";
 import { OverviewTab } from "../component/tabs/OverviewTab";
 import { StudentsTab } from "../component/tabs/StudentsTab";
 import { InstructorsTab } from "../component/tabs/InstructorsTab";
@@ -29,25 +39,74 @@ import { LicensePaymentModal } from "../components/LicensePaymentModal";
 import { fetchApi } from "../lib/api";
 import { LanguageSwitcher } from "@/component/LanguageSwitcher";
 
+const NAV_ITEMS = [
+  { id: "overview", label: "Dashboard", Icon: LayoutDashboard },
+  { id: "students", label: "Students", Icon: Users },
+  { id: "attendance", label: "Attendance", Icon: ClipboardCheck },
+  { id: "instructors", label: "Instructors", Icon: UserCheck },
+  { id: "vehicles", label: "Vehicles", Icon: Car },
+  { id: "packages", label: "Packages", Icon: Package },
+  { id: "schedule", label: "Schedule", Icon: Clock },
+  { id: "calendar", label: "Calendar", Icon: CalendarDays },
+  { id: "messages", label: "Messages", Icon: MessageSquare },
+  { id: "whatsapp", label: "WhatsApp Setup", Icon: Link2 },
+  { id: "settings", label: "Settings", Icon: Settings },
+];
+
 export default function HomePage() {
   const { t } = useTranslation();
-  const { theme, setTheme } = useTheme();
   const router = useRouter();
 
   const [serverData, setServerData] = useState(null);
   const [serverIp, setServerIp] = useState(null);
-  const [isWorking, setIsWorking] = useState();
 
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
   const [isLockedOut, setIsLockedOut] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [activeTab, setActiveTab] = useState("overview");
+  const [quickAction, setQuickAction] = useState(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   const [user, setUser] = useState({});
   const [attendanceReminder, setAttendanceReminder] = useState(null);
   const [isReminderDismissed, setIsReminderDismissed] = useState(false);
   const [hasNotifiedDesktop, setHasNotifiedDesktop] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedCollapsed = localStorage.getItem("sidebarCollapsed");
+      if (savedCollapsed === "true") {
+        setIsSidebarCollapsed(true);
+      } else if (typeof window !== "undefined" && window.innerWidth < 1100) {
+        setIsSidebarCollapsed(true);
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") setIsMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isMobileMenuOpen]);
+
+  const toggleSidebarCollapse = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sidebarCollapsed", String(next));
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
 
   // Poll Attendance Reminder Status (~1 hour before working day ends)
   useEffect(() => {
@@ -119,8 +178,7 @@ export default function HomePage() {
 
     // 1. Listen for the 'server-status' message from Electron
     const unsubscribe = window.ipc?.on("server-Internat-status", (data) => {
-      console.log("Received from Electron:", data);
-      setServerData(data.status);
+      setServerData(Boolean(data?.status));
     });
 
     // Listen for the Local IP address so we can show it to the Owner
@@ -134,12 +192,10 @@ export default function HomePage() {
 
     // 3. Listen for mid-session internet drops (if router crashes while app is running)
     const handleOffline = () => {
-      console.log("Internet dropped mid-session!");
-      setServerData({ status: false });
+      setServerData(false);
     };
     const handleOnline = () => {
-      console.log("Internet reconnected mid-session!");
-      setServerData({ status: true });
+      setServerData(true);
     };
 
     window.addEventListener("offline", handleOffline);
@@ -153,23 +209,6 @@ export default function HomePage() {
       window.removeEventListener("online", handleOnline);
     };
   }, [router]);
-
-  useEffect(() => {
-    const getRequest = async () => {
-      try {
-        // Now we explicitly hit our Express server running in the background!
-        const response = await fetchApi("");
-        const data = await response.json();
-        console.log("API Response:", data);
-        setIsWorking(data.message);
-      } catch (error) {
-        console.error("API Error:", error);
-        setIsWorking("API FAILED");
-      }
-    };
-    getRequest();
-  }, []);
-  console.log("Received from Electron:", serverData);
 
   const handleLogout = () => {
     localStorage.removeItem("isAuthenticated");
@@ -241,112 +280,196 @@ export default function HomePage() {
     );
   }
 
+  const activeNavItem = NAV_ITEMS.find((item) => item.id === activeTab);
+
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    setIsMobileMenuOpen(false);
+  };
+
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-[#12141a] font-sans transition-colors duration-300">
+    <div className="flex h-screen bg-gray-50 dark:bg-[#12141a] font-sans transition-colors duration-300 overflow-hidden">
+      {/* Mobile Sidebar Backdrop */}
+      {isMobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-[2px] md:hidden"
+          onClick={() => setIsMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar Navigation */}
-      <aside className="w-64 bg-white dark:bg-[#1e222d] border-r border-gray-200 dark:border-[#2c3242] flex flex-col transition-colors duration-300">
-        <div className="p-6 flex flex-col items-center border-b border-gray-200 dark:border-[#2c3242]">
+      <aside
+        aria-label={t("Main navigation")}
+        className={`fixed inset-y-0 left-0 z-40 md:static md:z-auto flex flex-col bg-white dark:bg-[#1e222d] border-r border-gray-200 dark:border-[#2c3242] transition-all duration-300 shrink-0 ${
+          isMobileMenuOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
+        } ${isSidebarCollapsed ? "w-64 md:w-20" : "w-64"}`}
+      >
+        <div
+          className={`flex items-center border-b border-gray-200 dark:border-[#2c3242] transition-all duration-300 ${
+            isSidebarCollapsed ? "md:flex-col md:px-2 md:py-4 px-5 py-4 justify-between md:gap-2" : "px-5 py-4 justify-between"
+          }`}
+        >
+          <div className={`flex items-center gap-3 min-w-0 ${isSidebarCollapsed ? "md:flex-col md:gap-1" : ""}`}>
+            <div className="shrink-0">
+              <CarLoaderCompact size={isSidebarCollapsed ? 48 : 56} />
+            </div>
+            <span
+              className={`font-bold text-base text-gray-900 dark:text-[#f2e9de] tracking-tight truncate ${
+                isSidebarCollapsed ? "md:hidden" : ""
+              }`}
+              title={user.businessName || t("Driving School")}
+            >
+              {user.businessName ? t(user.businessName) : t("Driving School")}
+            </span>
+          </div>
+
           <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="mb-2 cursor-pointer hover:scale-105 active:scale-95 transition-transform duration-300 focus:outline-none"
-            title="Click to toggle theme!"
             type="button"
+            onClick={toggleSidebarCollapse}
+            className="hidden md:inline-flex p-1.5 rounded-lg text-gray-500 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734] hover:text-gray-900 dark:hover:text-[#f2e9de] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] transition-colors cursor-pointer shrink-0"
+            aria-label={isSidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+            aria-expanded={!isSidebarCollapsed}
+            title={isSidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
           >
-            <CarLoaderCompact size={100} />
+            {isSidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
           </button>
-          <span className="font-bold text-xl text-gray-900 dark:text-[#f2e9de] tracking-tight text-center">
-            {t(user.businessName)}
-          </span>
+
+          <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen(false)}
+            className="md:hidden p-1.5 rounded-lg text-gray-500 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c]"
+            aria-label={t("Close menu")}
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-          {[
-            { id: "overview", label: "Dashboard", icon: "🏠" },
-            { id: "students", label: "Students", icon: "👥" },
-            { id: "attendance", label: "Attendance", icon: "📋" },
-            { id: "instructors", label: "Instructors", icon: "👨‍🏫" },
-            { id: "vehicles", label: "Vehicles", icon: "🚗" },
-            { id: "packages", label: "Packages", icon: "📦" },
-            { id: "schedule", label: "Schedule", icon: "📅" },
-            { id: "calendar", label: "Calendar", icon: "📆" },
-            { id: "messages", label: "Messages", icon: "💬" },
-            { id: "whatsapp", label: "WhatsApp Setup", icon: "🔗" },
-            { id: "settings", label: "Settings", icon: "⚙️" },
-          ].map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors duration-200 ${
-                activeTab === item.id
-                  ? "bg-[#c1552c] text-white shadow-md shadow-[#c1552c]/20"
-                  : "text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]"
-              }`}
-            >
-              <span className="text-lg">{item.icon}</span>
-              <span className="font-medium text-left">{t(item.label)}</span>
-            </button>
-          ))}
+        <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto" aria-label={t("Sidebar sections")}>
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.Icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                aria-current={isActive ? "page" : undefined}
+                aria-label={t(item.label)}
+                title={isSidebarCollapsed ? t(item.label) : undefined}
+                className={`w-full flex items-center rounded-lg transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] ${
+                  isSidebarCollapsed ? "md:justify-center md:px-2 px-3.5 py-2.5 gap-3" : "px-3.5 py-2.5 gap-3"
+                } ${
+                  isActive
+                    ? "bg-[#c1552c] text-white shadow-md shadow-[#c1552c]/20"
+                    : "text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]"
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                <span
+                  className={`font-medium text-sm text-left truncate ${
+                    isSidebarCollapsed ? "md:hidden" : ""
+                  }`}
+                >
+                  {t(item.label)}
+                </span>
+              </button>
+            );
+          })}
         </nav>
 
         {/* Connection Status in Sidebar */}
-        <div className="p-4 border-t border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#171a22]">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-gray-500 dark:text-[#8a8d96]">
-              Server Status
+        <div
+          className={`p-3.5 border-t border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#171a22] ${
+            isSidebarCollapsed ? "md:px-2 md:flex md:flex-col md:items-center" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs sm:text-sm gap-2">
+            <span
+              className={`text-gray-500 dark:text-[#8a8d96] ${
+                isSidebarCollapsed ? "md:hidden" : ""
+              }`}
+            >
+              {t("Network")}
             </span>
             <div
               className={`flex items-center space-x-1.5 ${serverData ? "text-green-500" : "text-red-500"}`}
+              title={
+                serverIp
+                  ? `${serverData ? t("Online") : t("Offline")} • ${t("Local IP")}: ${serverIp}`
+                  : serverData
+                  ? t("Online")
+                  : t("Offline")
+              }
             >
               <span
-                className={`w-2 h-2 rounded-full ${serverData ? "bg-green-500" : "bg-red-500"}`}
-              ></span>
-              <span className="font-medium">
-                {serverData ? "Online" : "Offline"}
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${serverData ? "bg-green-500" : "bg-red-500"}`}
+                aria-hidden="true"
+              />
+              <span
+                className={`font-medium ${isSidebarCollapsed ? "md:hidden" : ""}`}
+              >
+                {serverData ? t("Online") : t("Offline")}
               </span>
             </div>
           </div>
           {serverIp && (
-            <div className="mt-2 text-xs text-gray-400 dark:text-[#5a5f6e] break-all">
-              IP: {serverIp}
+            <div
+              className={`mt-1.5 text-xs text-gray-400 dark:text-[#5a5f6e] break-all ${
+                isSidebarCollapsed ? "md:hidden" : ""
+              }`}
+            >
+              {t("Local IP")}: {serverIp}
             </div>
           )}
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <main className="flex-1 flex flex-col overflow-hidden">
+      <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Navbar */}
-        <header className="h-16 flex items-center justify-between px-8 bg-white/80 dark:bg-[#1e222d]/80 backdrop-blur-md border-b border-gray-200 dark:border-[#2c3242] sticky top-0 z-10 transition-colors duration-300">
-          <div className="flex items-center">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-[#f2e9de] capitalize">
-              {activeTab === "whatsapp"
-                ? t("WhatsApp Setup")
+        <header className="h-16 flex items-center justify-between px-4 sm:px-6 lg:px-8 bg-white/80 dark:bg-[#1e222d]/80 backdrop-blur-md border-b border-gray-200 dark:border-[#2c3242] sticky top-0 z-10 transition-colors duration-300 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="md:hidden p-2 rounded-lg text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c]"
+              aria-label={t("Open menu")}
+              aria-expanded={isMobileMenuOpen}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <h1 className="text-lg sm:text-2xl font-bold text-gray-900 dark:text-[#f2e9de] truncate">
+              {activeNavItem
+                ? t(activeNavItem.label)
                 : t(activeTab.charAt(0).toUpperCase() + activeTab.slice(1))}
             </h1>
           </div>
-          <div className="flex items-center space-x-6">
-            {/* Status indicator for API */}
-            <div className="hidden md:flex items-center text-sm font-medium text-gray-500 dark:text-[#a8967b]">
-              {t("API")}:{" "}
-              {isWorking ? (
-                <span className="text-[#c1552c] ml-1">{isWorking}</span>
-              ) : (
-                <span className="ml-1">{t("Checking...")}</span>
-              )}
-            </div>
-
+          <div className="flex items-center space-x-2 sm:space-x-4 shrink-0">
             <LanguageSwitcher />
             <ThemeToggle />
 
-            {/* User Profile Mock & Logout */}
-            <div className="flex items-center space-x-3">
-              <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#c1552c] to-[#e0574a] shadow-sm border-2 border-white dark:border-[#1e222d]"></div>
-              <button
-                onClick={handleLogout}
-                className="text-sm font-medium text-gray-600 dark:text-[#a8967b] hover:text-[#c1552c] dark:hover:text-[#e0574a] transition-colors"
-                title={t("Logout")}
+            {/* User Profile & Logout */}
+            <div className="flex items-center space-x-2.5 pl-1">
+              <div
+                className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#c1552c] to-[#e0574a] shadow-sm border-2 border-white dark:border-[#1e222d] flex items-center justify-center text-white text-sm font-bold select-none shrink-0"
+                title={user?.businessName || user?.name || "Admin"}
               >
-                {t("Logout")}
+                {(user?.businessName || user?.name || "A").charAt(0).toUpperCase()}
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-600 dark:text-[#a8967b] hover:text-[#c1552c] dark:hover:text-[#e0574a] transition-colors cursor-pointer rounded-md px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c]"
+                title={t("Logout")}
+                aria-label={t("Logout")}
+              >
+                <LogOut className="w-4 h-4 sm:hidden" aria-hidden="true" />
+                <span className="hidden sm:inline">{t("Logout")}</span>
               </button>
             </div>
           </div>
@@ -354,45 +477,60 @@ export default function HomePage() {
 
         {/* Attendance End-of-Day Reminder Banner */}
         {attendanceReminder?.reminderNeeded && !isReminderDismissed && (
-          <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-[#c1552c] text-white px-8 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md border-b border-orange-700/40 animate-in slide-in-from-top duration-300">
+          <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-[#c1552c] text-white px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md border-b border-orange-700/40 animate-in slide-in-from-top duration-300">
             <div className="flex items-center space-x-3">
-              <span className="p-2 bg-white/20 rounded-full text-base animate-pulse">⏰</span>
+              <span className="p-2 bg-white/20 rounded-full animate-pulse shrink-0">
+                <BellRing className="w-4 h-4" aria-hidden="true" />
+              </span>
               <div>
                 <p className="text-xs sm:text-sm font-bold tracking-tight">
-                  Working Day Ending Soon ({attendanceReminder.workingEndTime}) — Attendance Not Marked!
+                  {t("Working Day Ending Soon")} ({attendanceReminder.workingEndTime}) — {t("Attendance Not Marked!")}
                 </p>
                 <p className="text-[11px] text-white/90">
-                  {attendanceReminder.pendingCount} of {attendanceReminder.totalEmployees} employee(s) attendance has not been recorded for today. Please take attendance for accurate records & monthly salary calculations.
+                  {attendanceReminder.pendingCount} / {attendanceReminder.totalEmployees} {t("employee(s) attendance has not been recorded for today.")}
                 </p>
               </div>
             </div>
             <div className="flex items-center space-x-2.5">
               <button
                 type="button"
-                onClick={() => setActiveTab("attendance")}
-                className="px-4 py-1.5 bg-white text-gray-900 hover:bg-orange-50 active:scale-95 text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap"
+                onClick={() => handleSelectTab("attendance")}
+                className="px-4 py-1.5 bg-white text-gray-900 hover:bg-orange-50 active:scale-95 text-xs font-bold rounded-lg shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                Mark Attendance Now →
+                {t("Mark Attendance Now")} →
               </button>
               <button
                 type="button"
                 onClick={() => setIsReminderDismissed(true)}
-                className="p-1 hover:bg-white/20 rounded-md text-white/80 hover:text-white transition-colors cursor-pointer"
-                title="Dismiss for now"
+                className="p-1.5 hover:bg-white/20 rounded-md text-white/80 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                title={t("Dismiss for now")}
+                aria-label={t("Dismiss for now")}
               >
-                ✕
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
         )}
 
         {/* Dynamic Content */}
-        <div className="flex-1 overflow-auto p-8">
+        <div className="flex-1 overflow-auto p-4 sm:p-6 lg:p-8">
           {/* Dashboard Overview Content */}
-          {activeTab === "overview" && <OverviewTab onNavigate={setActiveTab} />}
+          {activeTab === "overview" && (
+            <OverviewTab
+              onNavigate={(tab, action = null) => {
+                setActiveTab(tab);
+                setQuickAction(action);
+              }}
+            />
+          )}
 
           {/* Students Content */}
-          {activeTab === "students" && <StudentsTab />}
+          {activeTab === "students" && (
+            <StudentsTab
+              initialAction={quickAction}
+              onActionHandled={() => setQuickAction(null)}
+            />
+          )}
 
           {/* Attendance Content (Students and Staff) */}
           {activeTab === "attendance" && <AttendanceTab />}
@@ -418,29 +556,6 @@ export default function HomePage() {
 
           {/* Settings Content */}
           {activeTab === "settings" && <SettingsTab />}
-
-          {/* Placeholder for other tabs */}
-          {activeTab !== "overview" &&
-            activeTab !== "students" &&
-            activeTab !== "attendance" &&
-            activeTab !== "instructors" &&
-            activeTab !== "vehicles" &&
-            activeTab !== "packages" &&
-            activeTab !== "schedule" &&
-            activeTab !== "calendar" &&
-            activeTab !== "messages" &&
-            activeTab !== "whatsapp" &&
-            activeTab !== "settings" && (
-              <div className="h-full flex flex-col items-center justify-center text-gray-400 dark:text-[#5a5f6e]">
-                <div className="text-6xl mb-4 opacity-50">🚧</div>
-                <h2 className="text-xl font-medium text-gray-600 dark:text-[#a8967b]">
-                  The {activeTab} module is under construction.
-                </h2>
-                <p className="mt-2 text-sm text-center max-w-md">
-                  This area will be built out soon.
-                </p>
-              </div>
-            )}
         </div>
       </main>
 

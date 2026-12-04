@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -123,6 +123,24 @@ export function SendLicenseTestModal({ isOpen, onClose, student, onSent }) {
       }\n\nकृपया निर्धारित समय से १५ मिनट पहले पहुंचे। शुभकामनाएं! 👍\n\n- ${schoolName}`;
     }
 
+    if (language === "kn") {
+      return `🚗 *ಡ್ರೈವಿಂಗ್ ಲೈಸೆನ್ಸ್ ಪರೀಕ್ಷೆಯ ಮಾಹಿತಿ*\n\nನಮಸ್ಕಾರ ${studentName},\n\nನಿಮ್ಮ ಆರ್‌ಟಿಒ ಡ್ರೈವಿಂಗ್ ಲೈಸೆನ್ಸ್ ಪರೀಕ್ಷೆಯನ್ನು ನಿಗದಿಪಡಿಸಲಾಗಿದೆ.\n\n📅 *ಪರೀಕ್ಷಾ ದಿನಾಂಕ:* ${formattedDisplayDate}\n⏰ *ಹಾಜರಾತಿ ಸಮಯ:* ${testTime}\n📍 *ಸ್ಥಳ / ಆರ್‌ಟಿಒ ಗ್ರೌಂಡ್:* ${location}\n📋 *ದಾಖಲೆಗಳು:* ${documents}${
+        notes ? `\n\n*ಟಿಪ್ಪಣಿ:* ${notes}` : ""
+      }\n\nದಯವಿಟ್ಟು ನಿಗದಿತ ಸಮಯಕ್ಕಿಂತ ೧೫ ನಿಮಿಷ ಮುಂಚಿತವಾಗಿ ಹಾಜರಾಗಿ. ಶುಭ ಹಾರೈಕೆಗಳು! 👍\n\n- ${schoolName}`;
+    }
+
+    if (language === "te") {
+      return `🚗 *డ్రైవింగ్ లైసెన్స్ టెస్ట్ షెడ్యూల్ సమాచారం*\n\nనమస్కారం ${studentName},\n\nమీ ఆర్టీఓ డ్రైవింగ్ లైసెన్స్ టెస్ట్ షెడ్యూల్ చేయబడింది.\n\n📅 *టెస్ట్ తేదీ:* ${formattedDisplayDate}\n⏰ *హాజరు సమయం:* ${testTime}\n📍 *స్థలం / ఆర్టీఓ గ్రౌండ్:* ${location}\n📋 *అవసరమైన పత్రాలు:* ${documents}${
+        notes ? `\n\n*గమనిక:* ${notes}` : ""
+      }\n\nదయచేసి నిర్ణీత సమయానికి 15 నిమిషాల ముందుగా చేరుకోండి. ఆల్ ది బెస్ట్! 👍\n\n- ${schoolName}`;
+    }
+
+    if (language === "ta") {
+      return `🚗 *ஓட்டுநர் உரிமத் தேர்வு அறிவிப்பு*\n\nவணக்கம் ${studentName},\n\nஉங்கள் ஆர்டிஓ ஓட்டுநர் உரிமத் தேர்வு திட்டமிடப்பட்டுள்ளது.\n\n📅 *தேர்வு தேதி:* ${formattedDisplayDate}\n⏰ *வருகை நேரம்:* ${testTime}\n📍 *இடம் / ஆர்டிஓ மைதானம்:* ${location}\n📋 *தேவையான ஆவணங்கள்:* ${documents}${
+        notes ? `\n\n*குறிப்பு:* ${notes}` : ""
+      }\n\nதயவுசெய்து குறிப்பிட்ட நேரத்திற்கு 15 நிமிடங்களுக்கு முன்பே வரவும். வாழ்த்துக்கள்! 👍\n\n- ${schoolName}`;
+    }
+
     return `🚗 *Driving License Test Schedule Notification*\n\nHello ${studentName},\n\nYour RTO Driving License Test has been scheduled.\n\n📅 *Test Date:* ${formattedDisplayDate}\n⏰ *Reporting Time:* ${testTime}\n📍 *Location / Track:* ${location}\n📋 *Documents Required:* ${documents}${
       notes ? `\n\n*Note:* ${notes}` : ""
     }\n\nPlease reach 15 minutes before your scheduled time. Drive safely and all the best! 👍\n\n- ${schoolName}`;
@@ -179,7 +197,7 @@ export function SendLicenseTestModal({ isOpen, onClose, student, onSent }) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-0 rounded-2xl bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] shadow-2xl">
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 rounded-2xl bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] shadow-2xl">
         {/* Header */}
         <DialogHeader className="p-5 pb-4 border-b border-gray-100 dark:border-[#2c3242] bg-gradient-to-r from-orange-50/70 to-amber-50/40 dark:from-[#c1552c]/10 dark:to-transparent">
           <div className="flex items-center gap-3">

@@ -21,14 +21,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   Check,
   X,
@@ -451,7 +451,7 @@ export function EmployeeAttendanceTab() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-[#1e222d] p-5 rounded-2xl border border-gray-200 dark:border-[#2c3242] shadow-sm transition-colors duration-300">
         <div>
           <h1 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2">
-            <span>👔</span>
+            <Briefcase className="w-5 h-5 text-[#c1552c]" aria-hidden="true" />
             <span>{t("Employee & Staff Attendance")}</span>
           </h1>
           <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">
@@ -1010,7 +1010,7 @@ export function EmployeeAttendanceTab() {
           <div className="mb-4 flex justify-between items-center">
             <div>
               <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <span>📅</span>
+                <CalendarDays className="w-4 h-4 text-[#c1552c]" aria-hidden="true" />
                 <span>
                   {t("Monthly Attendance Sheet")} - {format(selectedMonth, "MMMM yyyy")}
                 </span>

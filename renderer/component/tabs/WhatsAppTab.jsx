@@ -39,6 +39,7 @@ export function WhatsAppTab() {
   // Switch Off Mode (Don't Send Messages / Master Kill-Switch)
   const [switchOffMode, setSwitchOffMode] = useState(false);
   const [switchOffLoading, setSwitchOffLoading] = useState(false);
+  const [switchOffError, setSwitchOffError] = useState(null);
 
   const autoSyncToken = async () => {
     try {
@@ -213,6 +214,7 @@ export function WhatsAppTab() {
   const toggleSwitchOffMode = async () => {
     if (switchOffLoading) return;
     setSwitchOffLoading(true);
+    setSwitchOffError(null);
     const prev = switchOffMode;
     const nextVal = !prev;
     setSwitchOffMode(nextVal);
@@ -224,13 +226,18 @@ export function WhatsAppTab() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.status) {
+        console.error("[toggleSwitchOffMode] Failed:", data?.message || res.status);
         setSwitchOffMode(prev);
+        setStatusMessage({ type: "error", text: data?.message || "Failed to update Switch Off Mode. Please try again." });
+        setSwitchOffError(data?.message || "Failed to update Switch Off Mode. Please try again.");
       } else {
         fetchSettings();
       }
     } catch (e) {
-      console.error(e);
+      console.error("[toggleSwitchOffMode] Network error:", e);
       setSwitchOffMode(prev);
+      setStatusMessage({ type: "error", text: "Network error — could not reach the local server." });
+      setSwitchOffError("Network error — could not reach the local server.");
     } finally {
       setSwitchOffLoading(false);
     }
@@ -639,6 +646,12 @@ export function WhatsAppTab() {
                 <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">
                   Master kill-switch that completely halts message dispatch to Meta Cloud API. Use this if your school has queued a large volume of messages (e.g. 10,000+ messages) or when you want to prevent exceeding your budget.
                 </p>
+                {switchOffError && (
+                  <div className="mt-2 flex items-center gap-1.5 text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/50 rounded-lg px-3 py-2">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{switchOffError}</span>
+                  </div>
+                )}
               </div>
 
               {/* Safe Mode (Monthly Spend Budget Protection) */}

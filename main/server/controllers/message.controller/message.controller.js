@@ -1,4 +1,5 @@
 import prisma from "../../config/database.js";
+import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
 import { queueStatus } from "../../../worker/messageWorker.js";
 
 export const getMessages = async (req, res) => {
@@ -107,6 +108,11 @@ export const enqueueMessage = async (req, res) => {
       return res.status(400).json({ status: false, message: "Missing recipient or templateName" });
     }
 
+    const sendingBlock = await getWhatsAppSendingBlockReason(prisma);
+    if (sendingBlock.blocked) {
+      return res.status(400).json({ status: false, message: sendingBlock.reason });
+    }
+
     // Upsert template if it doesn't exist just to satisfy foreign key (or assume it exists)
     let template = await prisma.whatsAppTemplate.findFirst({ where: { name: templateName } });
     if (!template) {
@@ -145,6 +151,11 @@ export const retryMessage = async (req, res) => {
 
     if (!message) {
       return res.status(404).json({ status: false, message: "Message not found" });
+    }
+
+    const sendingBlock = await getWhatsAppSendingBlockReason(prisma);
+    if (sendingBlock.blocked) {
+      return res.status(400).json({ status: false, message: sendingBlock.reason });
     }
 
     const updated = await prisma.messageQueue.update({

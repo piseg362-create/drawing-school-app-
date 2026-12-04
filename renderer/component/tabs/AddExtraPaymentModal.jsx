@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   DollarSign,
   TrendingDown,

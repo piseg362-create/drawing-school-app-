@@ -1,39 +1,23 @@
 import prisma, { als } from "../../config/database.js";
+import {
+  cancelPendingMessages,
+  findActiveWhatsAppToken,
+  getMonthlyWhatsAppSpend,
+  getWhatsAppSendingBlockReason,
+} from "../../config/whatsappPolicy.js";
 
 export const getSettings = async (req, res) => {
   try {
-    let token = await prisma.whatsAppToken.findFirst();
-    if (!token) {
-      token = await als.run('__BYPASS_TENANT__', () => prisma.whatsAppToken.findFirst());
-    }
+    const token = await findActiveWhatsAppToken(prisma);
     if (!token) return res.status(404).json({ status: false, message: "Not setup" });
-    
-    // Calculate current month's actual Meta API spend
-    const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const monthMessages = await prisma.messageQueue.findMany({
-      where: {
-        status: "SENT",
-        sentAt: { gte: startOfMonth }
-      },
-      select: {
-        template: {
-          select: { category: true }
-        }
-      }
-    });
-
-    const utilityRate = token.utilityRate != null ? Number(token.utilityRate) : 0.15;
-    const MARKETING_RATE = 0.80;
-    let monthSpend = 0;
-    for (const msg of monthMessages) {
-      if (msg.template?.category === "MARKETING") monthSpend += MARKETING_RATE;
-      else monthSpend += utilityRate;
-    }
-
-    const monthlyBudget = Number(token.monthlyBudget) || 150.0;
-    const budgetReached = Boolean(token.safeMode) && monthSpend >= monthlyBudget;
+    const {
+      monthSpend,
+      monthlyBudget,
+      utilityRate,
+      monthSentCount,
+      budgetReached,
+    } = await getMonthlyWhatsAppSpend(token, prisma);
 
     return res.status(200).json({
       status: true,
@@ -44,22 +28,20 @@ export const getSettings = async (req, res) => {
         monthlyBudget,
         utilityRate,
         currentMonthSpend: Number(monthSpend.toFixed(2)),
-        monthSentCount: monthMessages.length,
+        monthSentCount,
         budgetReached,
       }
     });
   } catch (error) {
-    return res.status(500).json({ status: false, message: "Server error" });
+    console.error("[updateSettings] Error updating WhatsApp settings:", error?.message || error);
+    return res.status(500).json({ status: false, message: error?.message || "Server error" });
   }
 };
 
 export const updateSettings = async (req, res) => {
   try {
     const { safeMode, defaultLanguage, switchOffMode, monthlyBudget, utilityRate } = req.body || {};
-    let token = await prisma.whatsAppToken.findFirst();
-    if (!token) {
-      token = await als.run('__BYPASS_TENANT__', () => prisma.whatsAppToken.findFirst());
-    }
+    const token = await findActiveWhatsAppToken(prisma);
     if (!token) return res.status(404).json({ status: false, message: "Not setup" });
     
     const updateData = {};
@@ -75,6 +57,15 @@ export const updateSettings = async (req, res) => {
         data: updateData
       })
     );
+
+    let cancelledPendingCount = 0;
+    const blockStatus = await getWhatsAppSendingBlockReason(prisma, updated);
+    if (blockStatus.blocked) {
+      cancelledPendingCount = await cancelPendingMessages(blockStatus.reason, prisma);
+      if (cancelledPendingCount > 0) {
+        console.log(`🛑 [updateSettings] ${blockStatus.reason} Cancelled ${cancelledPendingCount} pending message(s).`);
+      }
+    }
     
     return res.status(200).json({
       status: true,
@@ -84,10 +75,12 @@ export const updateSettings = async (req, res) => {
         switchOffMode: Boolean(updated.switchOffMode),
         defaultLanguage: updated.defaultLanguage,
         monthlyBudget: Number(updated.monthlyBudget) || 150.0,
-        utilityRate: Number(updated.utilityRate) || 0.15
+        utilityRate: Number(updated.utilityRate) || 0.15,
+        cancelledPendingCount
       }
     });
   } catch (error) {
-    return res.status(500).json({ status: false, message: "Server error" });
+    console.error("[updateSettings] Error updating WhatsApp settings:", error?.message || error);
+    return res.status(500).json({ status: false, message: error?.message || "Server error" });
   }
 };

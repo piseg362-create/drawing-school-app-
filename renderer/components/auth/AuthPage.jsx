@@ -143,102 +143,11 @@ export function AuthPage({ mode = "login" }) {
               }
               handleAuthenticate(false);
             } else {
-              // Force payment right now!
-              setIsLoading(true);
-              try {
-                const orderRes = await fetch("http://localhost:49215/api/payment/create-order", { method: "POST" });
-                const orderData = await orderRes.json();
-                
-                if (!orderData.success) {
-                  setErrorMsg(orderData.message || "Failed to initialize payment for login.");
-                  setIsLoading(false);
-                  return;
-                }
-
-                const options = {
-                  key: orderData.key_id,
-                  amount: orderData.order.amount,
-                  currency: orderData.order.currency,
-                  name: result.data.businessName || "Drawing School",
-                  description: "Software License Activation",
-                  order_id: orderData.order.id,
-                  handler: async function (response) {
-                    // Payment successful!
-                    try {
-                      // 1. Verify payment with the central server
-                      const verifyApiUrl = "https://backend-for-drawing-school.vercel.app/api/payment/verify";
-                      const verifyRes = await fetch(verifyApiUrl, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                          userId: result.data.userId || result.data.systemUserId,
-                          razorpayPaymentData: {
-                            razorpay_payment_id: response.razorpay_payment_id,
-                            razorpay_order_id: response.razorpay_order_id,
-                            razorpay_signature: response.razorpay_signature
-                          }
-                        })
-                      });
-                      
-                      const verifyData = await verifyRes.json();
-
-                      // 2. Update local storage with the new token
-                      if (verifyData.success && verifyData.data && verifyData.data.accessToken) {
-                        localStorage.setItem("token", verifyData.data.accessToken);
-                        
-                        // Update the locally cached user object so the app knows they paid
-                        const updatedUser = { ...result.data, isPaymentVerified: true };
-                        localStorage.setItem("user", JSON.stringify(updatedUser));
-                      } else if (result.token) {
-                        localStorage.setItem("token", result.token);
-                      }
-
-                      // 3. Permanently unlock the local SQLite DB
-                      await fetch("http://localhost:49215/api/payment/license", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ simulate: true }) // Force unlock
-                      }).catch(() => {});
-                      
-                      // 4. Log them in!
-                      handleAuthenticate(false);
-
-                    } catch (error) {
-                      console.error("Central Verification Error:", error);
-                      setErrorMsg("Failed to sync payment with server. Please try logging in again.");
-                      setIsLoading(false);
-                    }
-                  },
-                  prefill: {
-                    name: result.data.handlerName || "",
-                    contact: result.data.mobileNumber || ""
-                  },
-                  theme: { color: "#c1552c" },
-                  modal: {
-                    ondismiss: function() {
-                      setIsLoading(false);
-                      setErrorMsg("Payment is required to access the dashboard.");
-                    }
-                  }
-                };
-
-                if (!window.Razorpay) {
-                  setErrorMsg("Razorpay SDK failed to load.");
-                  setIsLoading(false);
-                  return;
-                }
-
-                const rzp = new window.Razorpay(options);
-                rzp.on('payment.failed', function (response){
-                   setErrorMsg(response.error.description || "Payment failed");
-                   setIsLoading(false);
-                });
-                rzp.open();
-                return; // Wait for Razorpay modal
-              } catch (err) {
-                setErrorMsg("Error opening payment screen.");
-                setIsLoading(false);
+              // Proceed to dashboard where step-by-step onboarding (setup -> API connection -> payment) will resume
+              if (result.token) {
+                localStorage.setItem("token", result.token);
               }
+              handleAuthenticate(false);
             }
           } else if (result.token && !result.data) {
              // Fallback if data is missing but token exists
@@ -258,148 +167,54 @@ export function AuthPage({ mode = "login" }) {
           mobileNumber,
           password,
           language,
+          isPaymentVerified: false,
         };
 
         const apiUrl = "https://backend-for-drawing-school.vercel.app/api/auth/register/";
 
-        // 1. Create a Razorpay order from local backend
-        let orderRes;
-        try {
-          orderRes = await fetch("http://localhost:49215/api/payment/create-order", { method: "POST" });
-        } catch (err) {
-          setErrorMsg("Local backend not running. Please restart the app.");
-          setIsLoading(false);
-          return;
-        }
+        const regResponse = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
 
-        let orderData;
-        try {
-          orderData = await orderRes.json();
-        } catch (err) {
-          setErrorMsg("Failed to parse order API response. Did you restart the server?");
-          setIsLoading(false);
-          return;
-        }
-
-        if (!orderData.success) {
-          setErrorMsg(orderData.message || "Failed to initialize payment");
-          setIsLoading(false);
-          return;
-        }
-
-        // 2. Open Razorpay Checkout Modal
-        try {
-          const options = {
-            key: orderData.key_id,
-            amount: orderData.order.amount,
-            currency: orderData.order.currency,
-            name: businessName || "Drawing School",
-            description: "Software License Registration",
-            order_id: orderData.order.id,
-            handler: async function (response) {
-              // 3. Inject payment data into payload
-              payload.razorpayPaymentData = {
-                razorpay_payment_id: response.razorpay_payment_id,
-                razorpay_order_id: response.razorpay_order_id,
-                razorpay_signature: response.razorpay_signature
-              };
-              payload.isPaymentVerified = true;
-
-              // 4. Send Registration API request
-              try {
-                const regResponse = await fetch(apiUrl, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify(payload)
-                });
-
-                if (regResponse.ok) {
-                  const result = await regResponse.json();
-                  if (result.success && result.data) {
-                    const systemUserId = result.data.systemUserId || result.data.systemId || result.data.userId || result.data._id || result.data.id;
-                    const userData = { ...result.data, systemUserId, userId: systemUserId, id: systemUserId };
-                    localStorage.setItem("user", JSON.stringify(userData));
-                    if (result.data.accessToken) {
-                      localStorage.setItem("token", result.data.accessToken);
-                    }
-
-                    // Background sync with local database
-                    await fetch("http://localhost:49215/api/school-setup", {
-                      method: "POST",
-                      headers: { 
-                        "Content-Type": "application/json",
-                        "x-system-id": systemUserId
-                      },
-                      body: JSON.stringify({
-                        name: result.data.businessName || "My School",
-                        mobile: result.data.mobileNumber || "0000000000",
-                        systemID: systemUserId
-                      }),
-                    }).catch(err => console.error("Local sync error:", err));
-                    
-                    // Unlock the local PC software automatically
-                    await fetch("http://localhost:49215/api/payment/license", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ simulate: true }) // Force unlock
-                    }).catch(() => {});
-
-                  } else if (result.token) {
-                    localStorage.setItem("token", result.token);
-                  }
-                  
-                  handleAuthenticate(false);
-                } else {
-                  const errorData = await regResponse.json().catch(() => null);
-                  setErrorMsg(errorData?.message || "Registration failed. Please try again.");
-                  setIsLoading(false);
-                }
-              } catch (err) {
-                console.error(err);
-                setErrorMsg("Network error during registration.");
-                setIsLoading(false);
-              }
-            },
-            prefill: {
-              name: handlerName || "",
-              contact: mobileNumber || ""
-            },
-            theme: { color: "#c1552c" },
-            modal: {
-              ondismiss: function() {
-                setIsLoading(false);
-              }
+        if (regResponse.ok) {
+          const result = await regResponse.json();
+          if (result.success && result.data) {
+            const systemUserId = result.data.systemUserId || result.data.systemId || result.data.userId || result.data._id || result.data.id;
+            const userData = {
+              ...result.data,
+              systemUserId,
+              userId: systemUserId,
+              id: systemUserId,
+              isPaymentVerified: Boolean(result.data.isPaymentVerified),
+            };
+            localStorage.setItem("user", JSON.stringify(userData));
+            if (result.data.accessToken) {
+              localStorage.setItem("token", result.data.accessToken);
+            } else if (result.token) {
+              localStorage.setItem("token", result.token);
             }
-          };
 
-          if (!window.Razorpay) {
-            setErrorMsg("Razorpay SDK failed to load. Check your internet connection.");
-            setIsLoading(false);
-            return;
+            // Ensure onboarding starts fresh from Step 1 (Set up data)
+            localStorage.removeItem(`isSetupCompleted_${systemUserId}`);
+            localStorage.removeItem(`isOnboardingCompleted_${systemUserId}`);
+            localStorage.removeItem("isSetupCompleted");
+          } else if (result.token) {
+            localStorage.setItem("token", result.token);
           }
 
-          const rzp = new window.Razorpay(options);
-          rzp.on('payment.failed', function (response){
-             setErrorMsg(response.error.description || "Payment failed");
-             setIsLoading(false);
-          });
-          rzp.open();
-        } catch (rzpErr) {
-          console.error("Razorpay Init Error:", rzpErr);
-          setErrorMsg(rzpErr.message || "Failed to open Razorpay modal");
-          setIsLoading(false);
+          handleAuthenticate(false);
+          return;
+        } else {
+          const errorData = await regResponse.json().catch(() => null);
+          setErrorMsg(errorData?.message || "Registration failed. Please try again.");
         }
-        
-        // Return here so we don't hit the finally block immediately while modal is open
-        return;
       }
     } catch (error) {
       console.error("Auth Error:", error);
       setErrorMsg(error.message || "An unexpected error occurred.");
-      setIsLoading(false);
-    }
-    
-    if (isLogin) {
+    } finally {
       setIsLoading(false);
     }
   };

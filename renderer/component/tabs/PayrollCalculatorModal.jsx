@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from "../../component/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   DollarSign,
   Calendar,
@@ -540,7 +540,7 @@ export function PayrollCalculatorModal({
                     type="button"
                     disabled={recordAdvanceMutation.isPending}
                     onClick={() => recordAdvanceMutation.mutate()}
-                    className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition-colors"
+                    className="w-full py-1.5 bg-[#c1552c] hover:bg-[#a64724] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
                   >
                     {recordAdvanceMutation.isPending
                       ? t("Recording...")

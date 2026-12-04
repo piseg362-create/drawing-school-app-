@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useTranslation } from "react-i18next";
 import { fetchApi } from "../../lib/api";
 import { toast } from "sonner";
-import { Clock, Bell, Check, Sparkles, Send } from "lucide-react";
+import { Clock, Bell, Check, Sparkles, Send, Settings } from "lucide-react";
 
 export function SettingsTab() {
   const { t } = useTranslation();
@@ -91,7 +91,7 @@ export function SettingsTab() {
       {/* {t("Settings")} Sidebar */}
       <div className="w-full md:w-64 shrink-0">
         <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm p-4 transition-colors duration-300">
-          <h2 className="text-sm font-bold text-gray-400 dark:text-[#5a5f6e] uppercase tracking-wider mb-4 px-3">Configuration</h2>
+          <h2 className="text-sm font-bold text-gray-400 dark:text-[#5a5f6e] uppercase tracking-wider mb-4 px-3">{t("Configuration")}</h2>
           <nav className="space-y-1">
             <button 
               onClick={() => setActiveSection('school')}
@@ -102,7 +102,7 @@ export function SettingsTab() {
               }`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-              School Profile
+              {t("School Profile")}
             </button>
             <button 
               onClick={() => setActiveSection('notifications')}
@@ -113,7 +113,7 @@ export function SettingsTab() {
               }`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-              Notifications
+              {t("Notifications")}
             </button>
             <button 
               onClick={() => setActiveSection('billing')}
@@ -124,7 +124,7 @@ export function SettingsTab() {
               }`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-              Billing & Packages
+              {t("Billing & Packages")}
             </button>
             <button 
               onClick={() => setActiveSection('security')}
@@ -135,7 +135,7 @@ export function SettingsTab() {
               }`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-              Security
+              {t("Security")}
             </button>
           </nav>
         </div>
@@ -148,23 +148,8 @@ export function SettingsTab() {
           <div className="p-8">
             <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] mb-6">School Profile</h2>
             <div className="space-y-6 max-w-2xl">
-              
-              {/* Logo Upload Mock */}
-              <div className="flex items-center space-x-6">
-                <div className="w-24 h-24 bg-gray-100 dark:bg-[#2c3242] border border-gray-200 dark:border-[#3a3d45] rounded-xl flex flex-col items-center justify-center text-gray-400 dark:text-[#5a5f6e]">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mb-1"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-                  <span className="text-xs">Logo</span>
-                </div>
-                <div>
-                  <button className="px-4 py-2 border border-gray-300 dark:border-[#3a3d45] text-gray-700 dark:text-[#cfd3da] rounded-lg hover:bg-gray-50 dark:hover:bg-[#2c3242] transition-colors text-sm font-medium mb-2 block">
-                    Upload New Logo
-                  </button>
-                  <p className="text-xs text-gray-500 dark:text-[#8a8d96]">JPG, GIF or PNG. Max size of 2MB.</p>
-                </div>
-              </div>
-
               {/* Form Fields */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">School Name</label>
                   <input type="text" value={schoolData.name} onChange={e => setSchoolData({...schoolData, name: e.target.value})} className="w-full bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
@@ -307,12 +292,16 @@ export function SettingsTab() {
                     <h3 className="font-semibold text-gray-900 dark:text-[#f2e9de]">1. Welcome & Onboarding</h3>
                     <p className="text-xs text-gray-500 dark:text-[#8a8d96]">Trigger: Student successfully enrolls.</p>
                   </div>
-                  <div 
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={schoolData.enableOnboardingMsg}
+                    aria-label={t("Welcome & Onboarding")}
                     onClick={() => setSchoolData({...schoolData, enableOnboardingMsg: !schoolData.enableOnboardingMsg})}
-                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors ${schoolData.enableOnboardingMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
+                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] ${schoolData.enableOnboardingMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
                   >
-                    <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableOnboardingMsg ? 'right-0.5' : 'left-0.5'}`}></div>
-                  </div>
+                    <span className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableOnboardingMsg ? 'right-0.5' : 'left-0.5'}`} />
+                  </button>
                 </div>
                 <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#3a3d45] rounded-lg p-3 relative opacity-80">
                   <span className="absolute -top-2.5 left-3 bg-white dark:bg-[#1e222d] px-1 text-[10px] uppercase font-bold tracking-wider text-gray-400">Template Message</span>
@@ -327,12 +316,16 @@ export function SettingsTab() {
                     <h3 className="font-semibold text-gray-900 dark:text-[#f2e9de]">2. Balance Payment Reminder</h3>
                     <p className="text-xs text-gray-500 dark:text-[#8a8d96]">Trigger: {schoolData.reminderDays} days after course start.</p>
                   </div>
-                  <div 
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={schoolData.enableReminderMsg}
+                    aria-label={t("Balance Payment Reminder")}
                     onClick={() => setSchoolData({...schoolData, enableReminderMsg: !schoolData.enableReminderMsg})}
-                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors ${schoolData.enableReminderMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
+                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] ${schoolData.enableReminderMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
                   >
-                    <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableReminderMsg ? 'right-0.5' : 'left-0.5'}`}></div>
-                  </div>
+                    <span className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableReminderMsg ? 'right-0.5' : 'left-0.5'}`} />
+                  </button>
                 </div>
                 <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#3a3d45] rounded-lg p-3 relative opacity-80">
                   <span className="absolute -top-2.5 left-3 bg-white dark:bg-[#1e222d] px-1 text-[10px] uppercase font-bold tracking-wider text-gray-400">Template Message</span>
@@ -347,12 +340,16 @@ export function SettingsTab() {
                     <h3 className="font-semibold text-gray-900 dark:text-[#f2e9de]">3. Course Completion</h3>
                     <p className="text-xs text-gray-500 dark:text-[#8a8d96]">Trigger: On course completion date.</p>
                   </div>
-                  <div 
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={schoolData.enableCompletionMsg}
+                    aria-label={t("Course Completion")}
                     onClick={() => setSchoolData({...schoolData, enableCompletionMsg: !schoolData.enableCompletionMsg})}
-                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors ${schoolData.enableCompletionMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
+                    className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] ${schoolData.enableCompletionMsg ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
                   >
-                    <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableCompletionMsg ? 'right-0.5' : 'left-0.5'}`}></div>
-                  </div>
+                    <span className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableCompletionMsg ? 'right-0.5' : 'left-0.5'}`} />
+                  </button>
                 </div>
                 <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#3a3d45] rounded-lg p-3 relative opacity-80">
                   <span className="absolute -top-2.5 left-3 bg-white dark:bg-[#1e222d] px-1 text-[10px] uppercase font-bold tracking-wider text-gray-400">Template Message</span>
@@ -380,12 +377,16 @@ export function SettingsTab() {
                       <Bell className="w-3 h-3" />
                       <span>Test Alert</span>
                     </button>
-                    <div 
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={schoolData.enableAttendanceReminder}
+                      aria-label={t("End-of-Day Attendance Reminder")}
                       onClick={() => setSchoolData({...schoolData, enableAttendanceReminder: !schoolData.enableAttendanceReminder})}
-                      className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors ${schoolData.enableAttendanceReminder ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
+                      className={`w-10 h-5 rounded-full relative cursor-pointer shadow-inner transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1552c] ${schoolData.enableAttendanceReminder ? 'bg-[#c1552c]' : 'bg-gray-300 dark:bg-gray-600'}`}
                     >
-                      <div className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableAttendanceReminder ? 'right-0.5' : 'left-0.5'}`}></div>
-                    </div>
+                      <span className={`w-4 h-4 bg-white rounded-full absolute top-0.5 shadow transition-transform ${schoolData.enableAttendanceReminder ? 'right-0.5' : 'left-0.5'}`} />
+                    </button>
                   </div>
                 </div>
                 <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#3a3d45] rounded-lg p-3 relative opacity-80">
@@ -412,8 +413,8 @@ export function SettingsTab() {
             <div className="flex items-center justify-between mb-8">
               <div>
                 <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center">
-                  <svg className="w-6 h-6 mr-2 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" ry="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
-                  Billing & Licensing
+                  <svg className="w-6 h-6 mr-2 text-[#c1552c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" ry="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+                  {t("Billing & Licensing")}
                 </h2>
                 <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Manage your software license and API usage costs.</p>
               </div>
@@ -470,7 +471,7 @@ export function SettingsTab() {
             <div className="flex items-center justify-between mb-8">
               <div>
                 <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center">
-                  <svg className="w-6 h-6 mr-2 text-shield-500 text-blue-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                  <svg className="w-6 h-6 mr-2 text-[#c1552c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
                   Security & Data Backup
                 </h2>
                 <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Manage data protection, local backups, and system security.</p>
@@ -579,7 +580,7 @@ export function SettingsTab() {
         {/* Fallback for other sections */}
         {activeSection !== 'school' && activeSection !== 'notifications' && activeSection !== 'billing' && activeSection !== 'security' && (
           <div className="h-full min-h-[400px] flex flex-col items-center justify-center text-gray-400 dark:text-[#5a5f6e]">
-            <div className="text-5xl mb-4 opacity-50">⚙️</div>
+            <Settings className="w-12 h-12 mb-4 opacity-40" aria-hidden="true" />
             <h2 className="text-lg font-medium text-gray-600 dark:text-[#a8967b] capitalize">{activeSection} Preferences</h2>
             <p className="mt-1 text-sm">Configure your {activeSection} settings here.</p>
           </div>

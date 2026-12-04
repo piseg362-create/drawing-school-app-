@@ -1,4 +1,8 @@
 import prisma, { als } from "../server/config/database.js";
+import {
+  cancelPendingMessages,
+  getWhatsAppSendingBlockReason,
+} from "../server/config/whatsappPolicy.js";
 
 // ---------------------------------------------------------
 // CONFIG
@@ -57,7 +61,9 @@ async function sendWhatsAppMessage(
 
   // 🛑 KILL-SWITCH: Check if Switch Off Mode is active
   if (tokenRecord.switchOffMode) {
-    throw new Error("WhatsApp Switch Off Mode is active. Message sending is paused to prevent exceeding budget.");
+    const err = new Error("WhatsApp Switch Off Mode is active. Message sending is paused.");
+    err.nonRetriable = true;
+    throw err;
   }
 
   const ACCESS_TOKEN = tokenRecord.accessToken;
@@ -262,7 +268,7 @@ async function processSingleMessage(message) {
   } catch (error) {
     const attemptsMade = message.attempts + 1;
 
-    const isRetriable = attemptsMade < message.maxAttempts;
+    const isRetriable = !error.nonRetriable && attemptsMade < message.maxAttempts;
 
     await prisma.messageQueue.update({
       where: {
@@ -368,6 +374,20 @@ async function runQueueManager() {
 
     queueStatus.isRunning = true;
 
+    // 3.4 🛑 SWITCH OFF MODE & 🛡️ SAFE MODE: Cancel any pending messages so they won't send when mode is turned off
+    const blockStatus = await getWhatsAppSendingBlockReason(prisma);
+    if (blockStatus.blocked) {
+      const cancelledCount = await cancelPendingMessages(blockStatus.reason, prisma);
+      if (cancelledCount > 0) {
+        console.log(`🛑 ${blockStatus.reason} Cancelled ${cancelledCount} pending message(s).`);
+      }
+      queueStatus.isProcessing = false;
+      queueStatus.pendingCount = 0;
+      queueStatus.activeWorkers = 0;
+      setTimeout(runQueueManager, POLL_INTERVAL * (blockStatus.code === "SAFE_MODE_BUDGET_REACHED" ? 10 : 5));
+      return;
+    }
+
     // 3. Nothing to process
     if (pendingCount === 0) {
       queueStatus.isProcessing = false;
@@ -377,52 +397,6 @@ async function runQueueManager() {
       setTimeout(runQueueManager, POLL_INTERVAL);
 
       return;
-    }
-
-    // 3.4 🛑 SWITCH OFF MODE: Master Kill-Switch / Do Not Send Messages Mode
-    const token = await prisma.whatsAppToken.findFirst();
-    if (token && token.switchOffMode) {
-      console.log("🛑 Switch Off Mode is ON! Master kill-switch active. Queue paused - no messages will be dispatched.");
-      queueStatus.isProcessing = false;
-      queueStatus.activeWorkers = 0;
-      setTimeout(runQueueManager, POLL_INTERVAL * 5); // Poll slower when switch off is active
-      return;
-    }
-
-    // 3.5 🛡️ SAFE MODE: Monthly Budget Limit (e.g. ₹150, ₹300, etc.)
-    if (token && token.safeMode) {
-      const budget = Number(token.monthlyBudget) || 150.0;
-      const startOfMonth = new Date();
-      startOfMonth.setDate(1);
-      startOfMonth.setHours(0, 0, 0, 0);
-      
-      const monthMessages = await prisma.messageQueue.findMany({
-        where: {
-          status: "SENT",
-          sentAt: { gte: startOfMonth }
-        },
-        select: {
-          template: {
-            select: { category: true }
-          }
-        }
-      });
-
-      const utilityRate = token.utilityRate != null ? Number(token.utilityRate) : 0.15;
-      const MARKETING_RATE = 0.80;
-      let monthSpend = 0;
-      for (const msg of monthMessages) {
-        if (msg.template?.category === "MARKETING") monthSpend += MARKETING_RATE;
-        else monthSpend += utilityRate;
-      }
-
-      if (monthSpend >= budget) {
-        console.log(`🛑 Safe Mode active! Monthly budget of ₹${budget} reached (Current Spend: ₹${monthSpend.toFixed(2)}). Queue paused.`);
-        queueStatus.isProcessing = false;
-        queueStatus.activeWorkers = 0;
-        setTimeout(runQueueManager, POLL_INTERVAL * 10); // Poll slower when budget reached
-        return;
-      }
     }
 
     // 4. Calculate workers

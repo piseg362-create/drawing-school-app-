@@ -8,14 +8,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../component/ui/select";
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +28,7 @@ import { Slider } from "@/components/ui/slider";
 import { toast } from "sonner";
 import { fetchApi } from "@/lib/api";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Package } from "lucide-react";
 
 const PREDEFINED_PACKAGES = [
   { name: "Basic Two-Wheeler", price: 2500, duration: 15 },
@@ -153,8 +154,8 @@ export function PackagesTab() {
             <p className="text-sm font-medium text-gray-500 dark:text-[#8a8d96] mb-1">{t("Active Packages")}</p>
             <h3 className="text-2xl font-bold text-gray-900 dark:text-[#f2e9de]">{activePackagesCount}</h3>
           </div>
-          <div className="w-12 h-12 bg-blue-50 dark:bg-[#171a22] rounded-full flex items-center justify-center text-blue-600 dark:text-[#5c6e99]">
-            <span className="text-xl">📦</span>
+          <div className="w-12 h-12 bg-orange-50 dark:bg-[#c1552c]/15 rounded-full flex items-center justify-center text-[#c1552c]">
+            <Package className="w-6 h-6" aria-hidden="true" />
           </div>
         </div>
       </div>

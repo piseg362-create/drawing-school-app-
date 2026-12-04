@@ -1,6 +1,9 @@
 appId: com.vedayana.drawingpro
 productName: Drawing Pro
 copyright: Copyright © 2026 Vedayana Technology
+asar: true
+asarUnpack:
+  - "**/*.node"
 directories:
   output: dist
   buildResources: resources
@@ -9,9 +12,27 @@ files:
     filter:
       - package.json
       - app
+      - "!app/**/*.map"
+      - "!app/types/**"
 extraResources:
   - from: resources/prod-empty.db
     to: dev.db
   - from: .env
     to: .env
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icon.ico
+  requestedExecutionLevel: asInvoker
+  verifyUpdateCodeSignature: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Drawing Pro
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
 publish: null

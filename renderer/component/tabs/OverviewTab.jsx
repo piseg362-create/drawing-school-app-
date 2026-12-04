@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from "react-i18next";
+import { MessageSquare } from "lucide-react";
 import { MiniCalendar } from '../ui/MiniCalendar';
 import { fetchApi } from '../../lib/api';
 
@@ -15,6 +16,7 @@ export function OverviewTab({ onNavigate }) {
     pendingAmount: "₹0",
     totalAmount: "₹0",
     collectionRate: 0,
+    studentsWithDueCount: 0,
     whatsappStats: {
       isConnected: false,
       totalSent: 0,
@@ -42,10 +44,36 @@ export function OverviewTab({ onNavigate }) {
       { day: "Sat", classes: 0 },
       { day: "Sun", classes: 0 },
     ],
-    todaySchedules: []
+    lastWeekActivity: [
+      { day: "Mon", classes: 0 },
+      { day: "Tue", classes: 0 },
+      { day: "Wed", classes: 0 },
+      { day: "Thu", classes: 0 },
+      { day: "Fri", classes: 0 },
+      { day: "Sat", classes: 0 },
+      { day: "Sun", classes: 0 },
+    ],
+    todaySchedules: [],
+    attentionItems: [],
   });
   const [loading, setLoading] = useState(true);
   const [isScheduleVisible, setIsScheduleVisible] = useState(false);
+  const [weeklyRange, setWeeklyRange] = useState("thisWeek");
+  const [greetingName, setGreetingName] = useState("Admin");
+
+  useEffect(() => {
+    try {
+      const userStr = localStorage.getItem("user");
+      if (userStr) {
+        const user = JSON.parse(userStr);
+        if (user?.name || user?.businessName) {
+          setGreetingName(user.name || user.businessName);
+        }
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+  }, []);
 
   useEffect(() => {
     async function loadDashboardData() {
@@ -66,10 +94,112 @@ export function OverviewTab({ onNavigate }) {
     loadDashboardData();
   }, []);
 
-  const chartData = data.weeklyActivity;
+  const chartData =
+    weeklyRange === "lastWeek"
+      ? (data.lastWeekActivity || data.weeklyActivity || [])
+      : (data.weeklyActivity || []);
   const maxClasses = Math.max(...chartData.map(d => d.classes), 1); // fallback to 1 to avoid NaN
-  const schedule = data.todaySchedules;
+  const schedule = data.todaySchedules || [];
   const wa = data.whatsappStats || {};
+  const attentionItems = data.attentionItems || [];
+
+  const hour = new Date().getHours();
+  const timeGreeting =
+    hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+
+  const quickShortcuts = [
+    {
+      id: "new-student",
+      label: "New Student",
+      meta: `${data.activeStudents || 0} active`,
+      onClick: () => onNavigate && onNavigate("students", "new-student"),
+      cardClass:
+        "bg-orange-50 dark:bg-[#c1552c]/10 text-[#c1552c] hover:bg-orange-100 dark:hover:bg-[#c1552c]/20 border-orange-100 dark:border-[#c1552c]/20",
+      icon: (
+        <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+        </svg>
+      ),
+    },
+    {
+      id: "schedule",
+      label: "Today's Schedule",
+      meta: `${data.todayLessons || 0} lesson${data.todayLessons === 1 ? "" : "s"}`,
+      onClick: () => onNavigate && onNavigate("schedule"),
+      cardClass:
+        "bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 border-blue-100 dark:border-blue-900/30",
+      icon: (
+        <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+      ),
+    },
+    {
+      id: "collect-fees",
+      label: "Collect Fees",
+      meta: data.studentsWithDueCount > 0 ? `${data.pendingAmount} due` : "All settled",
+      onClick: () => onNavigate && onNavigate("students"),
+      cardClass:
+        "bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/40 border-green-100 dark:border-green-900/30",
+      icon: (
+        <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+      ),
+    },
+    {
+      id: "whatsapp",
+      label: wa.isConnected ? "WhatsApp Logs" : "Setup WhatsApp",
+      meta: !wa.isConnected
+        ? "Not connected"
+        : wa.failedCount > 0
+        ? `${wa.failedCount} failed`
+        : wa.pendingCount > 0
+        ? `${wa.pendingCount} pending`
+        : `${wa.totalSent || 0} sent`,
+      onClick: () => onNavigate && onNavigate(wa.isConnected ? "messages" : "whatsapp"),
+      cardClass:
+        "bg-emerald-50 dark:bg-emerald-950/20 text-[#128C7E] hover:bg-emerald-100 dark:hover:bg-emerald-950/40 border-emerald-100 dark:border-emerald-900/30",
+      icon: (
+        <svg className="w-6 h-6 mb-2" fill="currentColor" viewBox="0 0 24 24">
+          <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.052 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" />
+        </svg>
+      ),
+    },
+  ];
+
+  const severityStyles = {
+    red: {
+      box: "border-red-100 dark:border-red-900/20 bg-red-50/50 dark:bg-red-900/10",
+      iconText: "text-red-500",
+      btn: "text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300",
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+        </svg>
+      ),
+    },
+    yellow: {
+      box: "border-yellow-100 dark:border-yellow-900/20 bg-yellow-50/50 dark:bg-yellow-900/10",
+      iconText: "text-yellow-500",
+      btn: "text-yellow-700 hover:text-yellow-900 dark:text-yellow-500 dark:hover:text-yellow-400",
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+      ),
+    },
+    blue: {
+      box: "border-blue-100 dark:border-blue-900/20 bg-blue-50/50 dark:bg-blue-900/10",
+      iconText: "text-blue-500",
+      btn: "text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300",
+      icon: (
+        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+      ),
+    },
+  };
 
   if (loading) {
     return <div className="flex h-full items-center justify-center text-gray-500">Loading dashboard...</div>;
@@ -80,16 +210,19 @@ export function OverviewTab({ onNavigate }) {
       {/* Welcome Banner */}
       <div className="bg-gradient-to-r from-[#c1552c] to-[#e0574a] rounded-xl p-6 shadow-md text-white flex justify-between items-center">
         <div>
-          <h2 className="text-2xl font-bold mb-1">{t("Good morning, Admin!")}</h2>
+          <h2 className="text-2xl font-bold mb-1">
+            {t(timeGreeting)}, {greetingName}!
+          </h2>
           <p className="text-white/80 text-sm">{t("Here is what is happening today.")}</p>
         </div>
         <div className="hidden sm:flex items-center space-x-3">
           {onNavigate && (
             <button
               onClick={() => onNavigate("messages")}
-              className="bg-white/20 hover:bg-white/30 transition-colors backdrop-blur-sm px-4 py-2 rounded-lg text-sm font-medium flex items-center space-x-2"
+              className="bg-white/20 hover:bg-white/30 transition-colors backdrop-blur-sm px-4 py-2 rounded-lg text-sm font-medium flex items-center space-x-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              <span>💬 Message Logs</span>
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+              <span>{t("Message Logs")}</span>
             </button>
           )}
         </div>
@@ -178,7 +311,7 @@ export function OverviewTab({ onNavigate }) {
             }}
           >
             <div className="flex-1 min-w-0 pr-2">
-              <h3 className="text-sm font-medium text-gray-500 dark:text-[#8a8d96] mb-1 truncate">{stat.title}</h3>
+              <h3 className="text-sm font-medium text-gray-500 dark:text-[#8a8d96] mb-1 truncate">{t(stat.title)}</h3>
               <p className="text-2xl font-bold text-gray-900 dark:text-[#f2e9de] truncate">{stat.value}</p>
               
               {stat.isFees ? (
@@ -239,11 +372,19 @@ export function OverviewTab({ onNavigate }) {
           <div className="flex justify-between items-center mb-6">
             <div>
               <h3 className="text-lg font-bold text-gray-900 dark:text-[#f2e9de]">{t("Weekly Classes Activity")}</h3>
-              <p className="text-sm text-gray-500 dark:text-[#8a8d96]">Total lessons conducted over the last 7 days</p>
+              <p className="text-sm text-gray-500 dark:text-[#8a8d96]">
+                {weeklyRange === "lastWeek"
+                  ? "Recorded attendance sessions from last week"
+                  : "Recorded attendance sessions this week"}
+              </p>
             </div>
-            <select className="bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-md px-3 py-1.5 text-sm text-gray-700 dark:text-[#cfd3da] focus:outline-none focus:ring-1 focus:ring-[#c1552c]">
-              <option>This Week</option>
-              <option>Last Week</option>
+            <select
+              value={weeklyRange}
+              onChange={(e) => setWeeklyRange(e.target.value)}
+              className="bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-md px-3 py-1.5 text-sm text-gray-700 dark:text-[#cfd3da] focus:outline-none focus:ring-1 focus:ring-[#c1552c]"
+            >
+              <option value="thisWeek">This Week</option>
+              <option value="lastWeek">Last Week</option>
             </select>
           </div>
           
@@ -304,7 +445,11 @@ export function OverviewTab({ onNavigate }) {
             )}
           </div>
           
-          <button className="mt-4 w-full py-2.5 rounded-lg border-2 border-dashed border-gray-300 dark:border-[#3a3d45] text-gray-500 dark:text-[#8a8d96] hover:bg-gray-50 dark:hover:bg-[#232734] hover:text-[#c1552c] hover:border-[#c1552c] transition-colors font-medium text-sm">
+          <button
+            type="button"
+            onClick={() => onNavigate && onNavigate("students", "new-student")}
+            className="mt-4 w-full py-2.5 rounded-lg border-2 border-dashed border-gray-300 dark:border-[#3a3d45] text-gray-500 dark:text-[#8a8d96] hover:bg-gray-50 dark:hover:bg-[#232734] hover:text-[#c1552c] hover:border-[#c1552c] transition-colors font-medium text-sm cursor-pointer"
+          >
             + Book New Lesson
           </button>
         </div>
@@ -440,28 +585,19 @@ export function OverviewTab({ onNavigate }) {
         {/* Quick Actions */}
         <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm flex flex-col transition-colors duration-300">
           <h3 className="text-lg font-bold text-gray-900 dark:text-[#f2e9de] mb-4">{t("Quick Shortcuts")}</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <button className="flex flex-col items-center justify-center p-4 rounded-lg bg-orange-50 dark:bg-[#c1552c]/10 text-[#c1552c] hover:bg-orange-100 dark:hover:bg-[#c1552c]/20 transition-colors border border-orange-100 dark:border-[#c1552c]/20">
-              <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
-              <span className="text-sm font-medium">New Student</span>
-            </button>
-            <button className="flex flex-col items-center justify-center p-4 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors border border-blue-100 dark:border-blue-900/30">
-              <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
-              <span className="text-sm font-medium">Book Lesson</span>
-            </button>
-            <button className="flex flex-col items-center justify-center p-4 rounded-lg bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/40 transition-colors border border-green-100 dark:border-green-900/30">
-              <svg className="w-6 h-6 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-              <span className="text-sm font-medium">Log Payment</span>
-            </button>
-            <button
-              onClick={onNavigate ? () => onNavigate("messages") : undefined}
-              className="flex flex-col items-center justify-center p-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/20 text-[#128C7E] hover:bg-emerald-100 dark:hover:bg-emerald-950/40 transition-colors border border-emerald-100 dark:border-emerald-900/30"
-            >
-              <svg className="w-6 h-6 mb-2" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.052 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/>
-              </svg>
-              <span className="text-sm font-medium">WhatsApp Logs</span>
-            </button>
+          <div className="grid grid-cols-2 gap-3 flex-1">
+            {quickShortcuts.map((shortcut) => (
+              <button
+                key={shortcut.id}
+                type="button"
+                onClick={shortcut.onClick}
+                className={`flex flex-col items-center justify-center p-4 rounded-lg transition-colors border cursor-pointer ${shortcut.cardClass}`}
+              >
+                {shortcut.icon}
+                <span className="text-sm font-medium">{t(shortcut.label)}</span>
+                <span className="text-[11px] opacity-80 mt-0.5">{shortcut.meta}</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -475,51 +611,66 @@ export function OverviewTab({ onNavigate }) {
         <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm flex flex-col transition-colors duration-300">
           <div className="flex justify-between items-center mb-4">
             <h3 className="text-lg font-bold text-gray-900 dark:text-[#f2e9de]">{t("Needs Attention")}</h3>
-            <span className="bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400 px-2.5 py-0.5 rounded-full text-xs font-bold">3 Tasks</span>
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                attentionItems.length === 0
+                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                  : "bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400"
+              }`}
+            >
+              {attentionItems.length === 0
+                ? t("All Clear")
+                : `${attentionItems.length} ${attentionItems.length === 1 ? "Task" : "Tasks"}`}
+            </span>
           </div>
-          
-          <div className="space-y-3">
-            {/* Alert 1 */}
-            <div className="flex items-start justify-between p-3 rounded-lg border border-red-100 dark:border-red-900/20 bg-red-50/50 dark:bg-red-900/10">
-              <div className="flex items-start space-x-3">
-                <div className="mt-0.5 text-red-500">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">Vehicle #4 (Honda Civic) Due for Oil Change</p>
-                  <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">Odometer crossed 28,000 miles.</p>
-                </div>
-              </div>
-              <button className="text-xs font-medium text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300 transition-colors">Schedule Service</button>
-            </div>
 
-            {/* Alert 2 */}
-            <div className="flex items-start justify-between p-3 rounded-lg border border-yellow-100 dark:border-yellow-900/20 bg-yellow-50/50 dark:bg-yellow-900/10">
-              <div className="flex items-start space-x-3">
-                <div className="mt-0.5 text-yellow-500">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">Emma Davis missed payment</p>
-                  <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">Invoice #INV-492 is 3 days overdue.</p>
-                </div>
+          <div className="space-y-3 flex-1 overflow-y-auto max-h-[300px] pr-1">
+            {attentionItems.length === 0 ? (
+              <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center p-4 rounded-lg border border-dashed border-emerald-200 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-950/10">
+                <svg className="w-8 h-8 text-emerald-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                  All caught up!
+                </p>
+                <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">
+                  No overdue maintenance, fees, or failed alerts right now.
+                </p>
               </div>
-              <button className="text-xs font-medium text-yellow-700 hover:text-yellow-900 dark:text-yellow-500 dark:hover:text-yellow-400 transition-colors">Send Reminder</button>
-            </div>
-
-            {/* Alert 3 */}
-            <div className="flex items-start justify-between p-3 rounded-lg border border-blue-100 dark:border-blue-900/20 bg-blue-50/50 dark:bg-blue-900/10">
-              <div className="flex items-start space-x-3">
-                <div className="mt-0.5 text-blue-500">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">3 Students completed Road Test Prep</p>
-                  <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">Ready for final evaluation and certification.</p>
-                </div>
-              </div>
-              <button className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 transition-colors">View Details</button>
-            </div>
+            ) : (
+              attentionItems.map((item) => {
+                const style = severityStyles[item.severity] || severityStyles.blue;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-start justify-between gap-3 p-3 rounded-lg border ${style.box}`}
+                  >
+                    <div className="flex items-start space-x-3 min-w-0">
+                      <div className={`mt-0.5 shrink-0 ${style.iconText}`}>
+                        {style.icon}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    {onNavigate && item.targetTab && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(item.targetTab)}
+                        className={`text-xs font-medium shrink-0 cursor-pointer transition-colors ${style.btn}`}
+                      >
+                        {item.actionLabel}
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       </div>

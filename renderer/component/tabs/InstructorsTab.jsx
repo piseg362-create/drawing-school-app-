@@ -8,14 +8,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "../../component/ui/table";
+} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "../../component/ui/select";
+} from "@/components/ui/select";
 import { CalendarIcon } from "lucide-react";
 
 import {
@@ -185,7 +185,8 @@ export function InstructorsTab() {
         body: JSON.stringify(newInstructor),
       });
       if (!res.ok) {
-        throw new Error(res.message || `Failed to ${isEditing ? 'update' : 'create'} instructor`);
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || `Failed to ${isEditing ? 'update' : 'create'} instructor`);
       }
       return res.json();
     },
@@ -221,7 +222,7 @@ export function InstructorsTab() {
       joiningDate: instructor.joiningDate ? new Date(instructor.joiningDate).toISOString().split('T')[0] : "",
       payment: instructor.payment || "",
       paymentDate: instructor.paymentDate ? new Date(instructor.paymentDate).toISOString().split('T')[0] : "",
-      Assigned_car_id: instructor.Assigned_car_id || "",
+      Assigned_car_id: instructor.assignedCarId || instructor.Assigned_car_id || "",
       Assigned_car_name: instructor.car?.name || "",
       status: instructor.status || "Available",
     });
@@ -358,7 +359,7 @@ export function InstructorsTab() {
               <span>+ {t("Add Instructor")}</span>
             </button>
           </DialogTrigger>
-          <DialogContent className="max-w-2xl transition-all duration-300">
+          <DialogContent className="sm:max-w-2xl transition-all duration-300">
             <DialogHeader>
               <DialogTitle>{isEditing ? "Edit Instructor" : "Add Instructor"}</DialogTitle>
               <DialogDescription>
