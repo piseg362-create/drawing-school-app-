@@ -19,7 +19,12 @@ export function setupTempDatabase(prefix = "school-desk-test-") {
   return {
     dbPath,
     cleanup() {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.rmSync(tempDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 50,
+      });
     },
   };
 }

@@ -2,8 +2,8 @@ import { PrismaClient } from '../../generated/prisma/index.js';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import Database from 'better-sqlite3';
 import { AsyncLocalStorage } from 'async_hooks';
+import { createRequire } from 'module';
 import path from 'path';
-import * as electron from 'electron';
 
 const globalForAls = globalThis;
 export const als = globalForAls.__ALS__ ?? (globalForAls.__ALS__ = new AsyncLocalStorage());
@@ -27,12 +27,25 @@ export const MULTI_TENANT_MODELS = new Set([
   'StudentAttendance',
 ]);
 
+function getElectronApp() {
+  if (!process.versions?.electron) {
+    return null;
+  }
+
+  try {
+    const electron = createRequire(import.meta.url)('electron');
+    return typeof electron === 'object' && electron !== null ? (electron.app || electron.default?.app) : null;
+  } catch {
+    return null;
+  }
+}
+
 function getDatabasePath() {
   if (process.env.DATABASE_PATH) {
     return process.env.DATABASE_PATH;
   }
 
-  const electronApp = typeof electron === 'object' && electron !== null ? (electron.app || electron.default?.app) : null;
+  const electronApp = getElectronApp();
   if (electronApp && typeof electronApp.getPath === 'function') {
     const isProd = process.env.NODE_ENV === 'production' || electronApp.isPackaged;
     if (isProd) {
