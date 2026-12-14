@@ -8,9 +8,10 @@ import {
 // CONFIG
 // ---------------------------------------------------------
 
-const POLL_INTERVAL = 3000; // Check queue every 3 seconds
+const POLL_INTERVAL = 30000; // Check idle queue every 30 seconds (woken immediately on enqueue/retry)
 const BATCH_WAIT = 1000; // Wait after processing a batch
 const RETRY_DELAY = 30000; // Retry after 30 seconds
+const RECOVERY_INTERVAL = 60000; // Check for stuck PROCESSING rows at most once per minute
 
 export const queueStatus = {
   isRunning: false,
@@ -18,6 +19,36 @@ export const queueStatus = {
   pendingCount: 0,
   activeWorkers: 0,
 };
+
+let pollTimer = null;
+let workerStarted = false;
+let isCycleRunning = false;
+let lastRecoveryAt = 0;
+
+export function shouldRunRecovery(previousRunAt, nowMs = Date.now()) {
+  return nowMs - previousRunAt >= RECOVERY_INTERVAL;
+}
+
+function scheduleQueueManager(delayMs) {
+  if (!workerStarted) return;
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  pollTimer = setTimeout(() => {
+    pollTimer = null;
+    runQueueManager();
+  }, delayMs);
+}
+
+/**
+ * Immediately wakes the background queue worker after a new message is queued
+ * or retried, avoiding waiting for the idle poll interval.
+ */
+export function wakeMessageWorker() {
+  if (!workerStarted || isCycleRunning) return;
+  scheduleQueueManager(0);
+}
 
 // ---------------------------------------------------------
 // TEMPLATE VARIABLE REPLACEMENT
@@ -354,116 +385,114 @@ function calculateWorkerCount(pendingCount) {
 // ---------------------------------------------------------
 
 async function runQueueManager() {
-  als.run('__BYPASS_TENANT__', async () => {
+  if (isCycleRunning) return;
+  isCycleRunning = true;
+
+  await als.run('__BYPASS_TENANT__', async () => {
     try {
-      // 1. Recover old PROCESSING messages
-      await recoverStuckMessages();
+      const nowMs = Date.now();
+      const now = new Date(nowMs);
 
-      // 2. Count pending messages
-      const now = new Date();
-
-    const pendingCount = await prisma.messageQueue.count({
-      where: {
-        status: "PENDING",
-
-        scheduledAt: {
-          lte: now,
-        },
-      },
-    });
-
-    queueStatus.isRunning = true;
-
-    // 3.4 🛑 SWITCH OFF MODE & 🛡️ SAFE MODE: Cancel any pending messages so they won't send when mode is turned off
-    const blockStatus = await getWhatsAppSendingBlockReason(prisma);
-    if (blockStatus.blocked) {
-      const cancelledCount = await cancelPendingMessages(blockStatus.reason, prisma);
-      if (cancelledCount > 0) {
-        console.log(`🛑 ${blockStatus.reason} Cancelled ${cancelledCount} pending message(s).`);
+      // 1. Recover old PROCESSING messages at most once per minute
+      if (shouldRunRecovery(lastRecoveryAt, nowMs)) {
+        await recoverStuckMessages();
+        lastRecoveryAt = nowMs;
       }
-      queueStatus.isProcessing = false;
-      queueStatus.pendingCount = 0;
-      queueStatus.activeWorkers = 0;
-      setTimeout(runQueueManager, POLL_INTERVAL * (blockStatus.code === "SAFE_MODE_BUDGET_REACHED" ? 10 : 5));
-      return;
-    }
 
-    // 3. Nothing to process
-    if (pendingCount === 0) {
-      queueStatus.isProcessing = false;
-      queueStatus.pendingCount = 0;
-      queueStatus.activeWorkers = 0;
-
-      setTimeout(runQueueManager, POLL_INTERVAL);
-
-      return;
-    }
-
-    // 4. Calculate workers
-    const workerCount = calculateWorkerCount(pendingCount);
-
-    queueStatus.isProcessing = true;
-    queueStatus.pendingCount = pendingCount;
-    queueStatus.activeWorkers = workerCount;
-
-    console.log(`\n⚙️ Queue: ${pendingCount} message(s)`);
-
-    console.log(`👷 Workers: ${workerCount}`);
-
-    // 5. Get messages (LIFO MODE: newest first)
-    const messages = await prisma.messageQueue.findMany({
-      where: {
-        status: "PENDING",
-
-        scheduledAt: {
-          lte: new Date(),
+      // 2. Count due pending messages before running expensive policy/budget queries
+      const pendingCount = await prisma.messageQueue.count({
+        where: {
+          status: "PENDING",
+          scheduledAt: {
+            lte: now,
+          },
         },
-      },
+      });
 
-      orderBy: {
-        scheduledAt: "asc", // FIFO: process oldest first
-      },
+      queueStatus.isRunning = true;
 
-      take: workerCount,
+      // 3. Nothing due right now: skip policy/token/spend queries and sleep longer
+      if (pendingCount === 0) {
+        queueStatus.isProcessing = false;
+        queueStatus.pendingCount = 0;
+        queueStatus.activeWorkers = 0;
 
-      include: {
-        template: true,
-      },
-    });
+        scheduleQueueManager(POLL_INTERVAL);
+        return;
+      }
 
-    // 6. Lock messages
-    const messageIds = messages.map((message) => message.id);
+      // 4. Switch Off Mode & Safe Mode check only when due messages exist
+      const blockStatus = await getWhatsAppSendingBlockReason(prisma);
+      if (blockStatus.blocked) {
+        const cancelledCount = await cancelPendingMessages(blockStatus.reason, prisma);
+        if (cancelledCount > 0) {
+          console.log(`🛑 ${blockStatus.reason} Cancelled ${cancelledCount} pending message(s).`);
+        }
+        queueStatus.isProcessing = false;
+        queueStatus.pendingCount = 0;
+        queueStatus.activeWorkers = 0;
+        scheduleQueueManager(POLL_INTERVAL * (blockStatus.code === "SAFE_MODE_BUDGET_REACHED" ? 5 : 2));
+        return;
+      }
 
-    if (messageIds.length === 0) {
-      setTimeout(runQueueManager, POLL_INTERVAL);
+      // 5. Calculate workers
+      const workerCount = calculateWorkerCount(pendingCount);
 
-      return;
-    }
+      queueStatus.isProcessing = true;
+      queueStatus.pendingCount = pendingCount;
+      queueStatus.activeWorkers = workerCount;
 
-    await prisma.messageQueue.updateMany({
-      where: {
-        id: {
-          in: messageIds,
+      console.log(`\n⚙️ Queue: ${pendingCount} message(s)`);
+      console.log(`👷 Workers: ${workerCount}`);
+
+      // 6. Get messages (FIFO: oldest scheduled first)
+      const messages = await prisma.messageQueue.findMany({
+        where: {
+          status: "PENDING",
+          scheduledAt: {
+            lte: new Date(),
+          },
         },
+        orderBy: {
+          scheduledAt: "asc",
+        },
+        take: workerCount,
+        include: {
+          template: true,
+        },
+      });
 
-        status: "PENDING",
-      },
+      // 7. Lock messages
+      const messageIds = messages.map((message) => message.id);
 
-      data: {
-        status: "PROCESSING",
-        processingAt: new Date(),
-      },
-    });
+      if (messageIds.length === 0) {
+        scheduleQueueManager(POLL_INTERVAL);
+        return;
+      }
 
-    // 7. Process concurrently
-    await Promise.all(messages.map((message) => processSingleMessage(message)));
+      await prisma.messageQueue.updateMany({
+        where: {
+          id: {
+            in: messageIds,
+          },
+          status: "PENDING",
+        },
+        data: {
+          status: "PROCESSING",
+          processingAt: new Date(),
+        },
+      });
 
-    // 8. Continue queue
-    setTimeout(runQueueManager, BATCH_WAIT);
+      // 8. Process concurrently
+      await Promise.all(messages.map((message) => processSingleMessage(message)));
+
+      // 9. Continue quickly while queue is active
+      scheduleQueueManager(BATCH_WAIT);
     } catch (error) {
       console.error("🚨 Queue Manager Error:", error);
-
-      setTimeout(runQueueManager, 5000);
+      scheduleQueueManager(5000);
+    } finally {
+      isCycleRunning = false;
     }
   });
 }
@@ -501,6 +530,7 @@ export async function initMessageWorker() {
 
       // Start Queue Manager immediately
       console.log("\n🚀 Queue Manager Started\n");
+      workerStarted = true;
       runQueueManager();
     } catch (error) {
       console.error("❌ Worker startup failed:", error);
@@ -521,6 +551,11 @@ async function shutdown(signal) {
   console.log("Closing worker...");
 
   try {
+    workerStarted = false;
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
     await prisma.$disconnect();
 
     console.log("✅ Database disconnected");

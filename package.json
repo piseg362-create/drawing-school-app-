@@ -10,7 +10,14 @@
     "dev": "nextron",
     "web": "next dev renderer -H 0.0.0.0 -p 8888",
     "prepare-db": "node scripts/prepare-production-db.cjs",
+    "prebuild": "npm test",
     "build": "nextron build",
+    "prebuild:mac": "npm test",
+    "build:mac": "nextron build --mac",
+    "prebuild:win": "npm test",
+    "build:win": "nextron build --win",
+    "check:signing": "node scripts/check-signing.mjs",
+    "test": "node --test tests/*.test.js",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
@@ -55,6 +62,7 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "tailwindcss": "^4.3.3",
+    "terser-webpack-plugin": "^5.6.1",
     "typescript": "^7.0.2"
   },
   "allowScripts": {

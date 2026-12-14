@@ -10,6 +10,7 @@ import {
   Lock,
   User,
   ArrowRight,
+  ArrowLeft,
   Eye,
   EyeOff,
   CalendarClock,
@@ -17,25 +18,89 @@ import {
   Phone,
   Globe,
   Moon,
+  Mail,
+  KeyRound,
+  RefreshCw,
 } from "lucide-react";
+import {
+  AUTH_LOGIN_API,
+  AUTH_REGISTER_API,
+  AUTH_FORGOT_PASSWORD_API,
+  AUTH_RESET_PASSWORD_API,
+  isValidEmail,
+  buildAuthIdentifierPayload,
+  storeAuthTokens,
+  clearAuthTokens,
+} from "../../lib/api";
 
 export function AuthPage({ mode = "login" }) {
   const router = useRouter();
-  const isLogin = mode === "login";
+  const initialView = mode === "forgot" ? "forgot-step-1" : mode;
+  const [view, setView] = useState(initialView);
+  const isLogin = view === "login";
+  const isRegister = view === "register";
+  const isForgotStep1 = view === "forgot-step-1";
+  const isForgotStep2 = view === "forgot-step-2";
+  const isForgotFlow = isForgotStep1 || isForgotStep2;
+
   const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isResending, setIsResending] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
 
   // Form states
   const [password, setPassword] = useState("");
   // Login specific
-  const [businessOrMobile, setBusinessOrMobile] = useState("");
+  const [identifier, setIdentifier] = useState("");
   // Registration specific
   const [businessName, setBusinessName] = useState("");
   const [handlerName, setHandlerName] = useState("");
   const [mobileNumber, setMobileNumber] = useState("");
+  const [email, setEmail] = useState("");
   const [language, setLanguage] = useState("");
+  // Forgot & Reset Password specific
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [resetTarget, setResetTarget] = useState(null); // { key: "email" | "mobileNumber" | "businessName", value: string }
+  const [otp, setOtp] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [step1RateLimited, setStep1RateLimited] = useState(false);
+  const [needsNewOtp, setNeedsNewOtp] = useState(false);
+
   const [storedBusinessName, setStoredBusinessName] = useState("Driving School Pro");
+
+  useEffect(() => {
+    setView(mode === "forgot" ? "forgot-step-1" : mode);
+  }, [mode]);
+
+  useEffect(() => {
+    if (view === "login") {
+      try {
+        const flashSuccess = sessionStorage.getItem("authSuccessMessage");
+        if (flashSuccess) {
+          setSuccessMsg(flashSuccess);
+          sessionStorage.removeItem("authSuccessMessage");
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    }
+  }, [view]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) {
+      setStep1RateLimited(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
 
   useEffect(() => {
     try {
@@ -80,24 +145,221 @@ export function AuthPage({ mode = "login" }) {
     window.location.href = "/";
   };
 
+  const openForgotPassword = () => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    setNeedsNewOtp(false);
+    setForgotIdentifier(identifier.trim());
+    setView("forgot-step-1");
+  };
+
+  const backToLogin = () => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    setNeedsNewOtp(false);
+    if (mode === "forgot") {
+      router.push("/login");
+    } else {
+      setView("login");
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!resetTarget || resendCooldown > 0 || isResending || isLoading) return;
+    setErrorMsg("");
+    setIsResending(true);
+
+    try {
+      const response = await fetch(AUTH_FORGOT_PASSWORD_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [resetTarget.key]: resetTarget.value }),
+      });
+
+      const result = await response.json().catch(() => null);
+
+      if (response.ok) {
+        setSuccessMsg(
+          result?.message ||
+            "If an account with a registered email exists, a password reset code has been sent.",
+        );
+        setNeedsNewOtp(false);
+        setResendCooldown(60);
+      } else if (response.status === 429) {
+        setErrorMsg(
+          result?.message || "Please wait before requesting another reset code",
+        );
+        setResendCooldown((prev) => (prev > 0 ? prev : 60));
+      } else {
+        setErrorMsg(
+          result?.message || "Unable to resend reset code. Please try again.",
+        );
+      }
+    } catch (error) {
+      console.error("Resend OTP Error:", error);
+      setErrorMsg(error.message || "An unexpected error occurred.");
+    } finally {
+      setIsResending(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg("");
-    setIsLoading(true);
 
-    try {
-      if (isLogin) {
-        const payload = { password };
-        if (/^\+?\d+$/.test(businessOrMobile)) {
-          payload.mobileNumber = businessOrMobile;
+    if (isForgotStep1) {
+      setSuccessMsg("");
+      const trimmedIdentifier = forgotIdentifier.trim();
+      if (!trimmedIdentifier) {
+        setErrorMsg("Please enter your email, mobile number, or business name.");
+        return;
+      }
+
+      const target = buildAuthIdentifierPayload(trimmedIdentifier);
+      setIsLoading(true);
+      try {
+        const response = await fetch(AUTH_FORGOT_PASSWORD_API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(target.payload),
+        });
+
+        const result = await response.json().catch(() => null);
+
+        if (response.ok) {
+          setResetTarget({ key: target.key, value: target.value });
+          setSuccessMsg(
+            result?.message ||
+              "If an account with a registered email exists, a password reset code has been sent.",
+          );
+          setOtp("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setNeedsNewOtp(false);
+          setStep1RateLimited(false);
+          setResendCooldown(60);
+          setView("forgot-step-2");
+        } else if (response.status === 429) {
+          setErrorMsg(
+            result?.message || "Please wait before requesting another reset code",
+          );
+          setStep1RateLimited(true);
+          setResendCooldown((prev) => (prev > 0 ? prev : 60));
         } else {
-          payload.businessName = businessOrMobile;
+          setErrorMsg(
+            result?.message || "Unable to process request. Please try again.",
+          );
         }
+      } catch (error) {
+        console.error("Forgot Password Error:", error);
+        setErrorMsg(error.message || "An unexpected error occurred.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
 
-        const apiUrl = "https://backend-for-drawing-school.vercel.app/api/auth/login/";
-           
+    if (isForgotStep2) {
+      if (!resetTarget) {
+        setView("forgot-step-1");
+        setErrorMsg("Please enter your account identifier first.");
+        return;
+      }
 
-        const response = await fetch(apiUrl, {
+      const cleanOtp = otp.trim();
+      if (!/^\d{6}$/.test(cleanOtp)) {
+        setErrorMsg("Please enter a valid 6-digit numeric reset code.");
+        return;
+      }
+
+      if (newPassword.length < 6) {
+        setErrorMsg("New password must be at least 6 characters long.");
+        return;
+      }
+
+      if (newPassword !== confirmPassword) {
+        setErrorMsg("Passwords do not match.");
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        const response = await fetch(AUTH_RESET_PASSWORD_API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            [resetTarget.key]: resetTarget.value,
+            otp: cleanOtp,
+            newPassword,
+          }),
+        });
+
+        const result = await response.json().catch(() => null);
+
+        if (response.ok) {
+          clearAuthTokens();
+          localStorage.removeItem("isAuthenticated");
+
+          const successText =
+            result?.message || "Password reset successful. Please log in again.";
+
+          setIdentifier(resetTarget.value);
+          setPassword("");
+          setOtp("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setNeedsNewOtp(false);
+          setResendCooldown(0);
+
+          if (mode === "forgot") {
+            try {
+              sessionStorage.setItem("authSuccessMessage", successText);
+            } catch {
+              // Ignore storage errors
+            }
+            router.push("/login");
+          } else {
+            setSuccessMsg(successText);
+            setView("login");
+          }
+        } else if (response.status === 429) {
+          setSuccessMsg("");
+          setNeedsNewOtp(true);
+          setErrorMsg(
+            result?.message ||
+              "Too many failed attempts. Please request a new reset code.",
+          );
+        } else {
+          setErrorMsg(
+            result?.message || "Invalid or expired reset code. Please try again.",
+          );
+        }
+      } catch (error) {
+        console.error("Reset Password Error:", error);
+        setErrorMsg(error.message || "An unexpected error occurred.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    setSuccessMsg("");
+
+    if (isLogin) {
+      if (!identifier.trim() || !password) {
+        setErrorMsg("Please enter your login credentials.");
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        const { payload: identifierPayload } = buildAuthIdentifierPayload(identifier);
+        const payload = {
+          ...identifierPayload,
+          password,
+        };
+
+        const response = await fetch(AUTH_LOGIN_API, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -106,53 +368,56 @@ export function AuthPage({ mode = "login" }) {
         });
 
         if (response.ok) {
-          const result = await response.json();
-          if (result.success && result.data) {
-            const systemUserId = result.data.systemUserId || result.data.systemId || result.data.userId || result.data._id || result.data.id;
-            const userData = { ...result.data, systemUserId, userId: systemUserId, id: systemUserId };
+          const result = await response.json().catch(() => ({}));
+          const data = result?.data || (result?.accessToken ? result : null);
+
+          if (result?.success !== false && data) {
+            const systemUserId =
+              data.systemUserId ||
+              data.systemId ||
+              data.userId ||
+              data._id ||
+              data.id;
+            const userData = {
+              ...data,
+              systemUserId,
+              userId: systemUserId,
+              id: systemUserId,
+              email: data.email || identifierPayload.email || "",
+            };
             localStorage.setItem("user", JSON.stringify(userData));
-            if (result.data.accessToken) {
-              localStorage.setItem("token", result.data.accessToken);
-            }
+            storeAuthTokens({
+              accessToken: data.accessToken || result.accessToken || result.token,
+              refreshToken: data.refreshToken || result.refreshToken,
+            });
 
             // Background sync with local database
-            fetch("http://localhost:49215/api/school-setup", {
-              method: "POST",
-              headers: { 
-                "Content-Type": "application/json",
-                "x-system-id": systemUserId
-              },
-              body: JSON.stringify({
-                name: result.data.businessName || "My School",
-                mobile: result.data.mobileNumber || "0000000000",
-                systemID: systemUserId
-              })
-            }).catch(err => console.error("Local sync error:", err));
-
-            // Check payment verification
-            if (result.data.isPaymentVerified) {
-              // Automatically unlock the app locally
-              fetch("http://localhost:49215/api/payment/license", {
+            if (systemUserId) {
+              fetch("http://localhost:49215/api/school-setup", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ simulate: true })
-              }).catch(() => {});
-              
-              if (result.token) {
-                localStorage.setItem("token", result.token);
-              }
-              handleAuthenticate(false);
-            } else {
-              // Proceed to dashboard where step-by-step onboarding (setup -> API connection -> payment) will resume
-              if (result.token) {
-                localStorage.setItem("token", result.token);
-              }
-              handleAuthenticate(false);
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-system-id": systemUserId,
+                },
+                body: JSON.stringify({
+                  name: data.businessName || "My School",
+                  mobile: data.mobileNumber || "0000000000",
+                  systemID: systemUserId,
+                }),
+              }).catch((err) => console.error("Local sync error:", err));
             }
-          } else if (result.token && !result.data) {
-             // Fallback if data is missing but token exists
-             localStorage.setItem("token", result.token);
-             handleAuthenticate(false);
+
+            handleAuthenticate(false);
+          } else if (result?.token) {
+            storeAuthTokens({
+              accessToken: result.token,
+              refreshToken: result.refreshToken,
+            });
+            handleAuthenticate(false);
+          } else {
+            setErrorMsg(
+              result?.message || "Invalid credentials. Please try again.",
+            );
           }
         } else {
           const errorData = await response.json().catch(() => null);
@@ -160,56 +425,108 @@ export function AuthPage({ mode = "login" }) {
             errorData?.message || "Invalid credentials. Please try again.",
           );
         }
-      } else {
-        const payload = {
-          businessName,
-          handlerName,
-          mobileNumber,
-          password,
-          language,
-          isPaymentVerified: false,
-        };
+      } catch (error) {
+        console.error("Auth Error:", error);
+        setErrorMsg(error.message || "An unexpected error occurred.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
 
-        const apiUrl = "https://backend-for-drawing-school.vercel.app/api/auth/register/";
+    // Registration
+    const trimmedBusinessName = businessName.trim();
+    const trimmedHandlerName = handlerName.trim();
+    const trimmedMobileNumber = mobileNumber.trim();
+    const trimmedEmail = email.trim();
+    const trimmedLanguage = language.trim();
 
-        const regResponse = await fetch(apiUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+    if (
+      !trimmedBusinessName ||
+      !trimmedHandlerName ||
+      !trimmedMobileNumber ||
+      !trimmedEmail ||
+      !password
+    ) {
+      setErrorMsg("Missing required fields");
+      return;
+    }
 
-        if (regResponse.ok) {
-          const result = await regResponse.json();
-          if (result.success && result.data) {
-            const systemUserId = result.data.systemUserId || result.data.systemId || result.data.userId || result.data._id || result.data.id;
-            const userData = {
-              ...result.data,
-              systemUserId,
-              userId: systemUserId,
-              id: systemUserId,
-              isPaymentVerified: Boolean(result.data.isPaymentVerified),
-            };
-            localStorage.setItem("user", JSON.stringify(userData));
-            if (result.data.accessToken) {
-              localStorage.setItem("token", result.data.accessToken);
-            } else if (result.token) {
-              localStorage.setItem("token", result.token);
-            }
+    if (!isValidEmail(trimmedEmail)) {
+      setErrorMsg("Invalid email address");
+      return;
+    }
 
-            // Ensure onboarding starts fresh from Step 1 (Set up data)
+    setIsLoading(true);
+    try {
+      const payload = {
+        businessName: trimmedBusinessName,
+        handlerName: trimmedHandlerName,
+        mobileNumber: trimmedMobileNumber,
+        email: trimmedEmail,
+        password,
+        ...(trimmedLanguage ? { language: trimmedLanguage } : {}),
+      };
+
+      const regResponse = await fetch(AUTH_REGISTER_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (regResponse.ok) {
+        const result = await regResponse.json().catch(() => ({}));
+        if (result?.success === false) {
+          setErrorMsg(
+            result?.message || "Registration failed. Please try again.",
+          );
+          return;
+        }
+
+        const data = result?.data || (result?.accessToken ? result : null);
+        if (data) {
+          const systemUserId =
+            data.systemUserId ||
+            data.systemId ||
+            data.userId ||
+            data._id ||
+            data.id;
+          const userData = {
+            ...data,
+            systemUserId,
+            userId: systemUserId,
+            id: systemUserId,
+            businessName: data.businessName ?? trimmedBusinessName,
+            handlerName: data.handlerName ?? trimmedHandlerName,
+            mobileNumber: data.mobileNumber ?? trimmedMobileNumber,
+            email: data.email ?? trimmedEmail,
+            isPaymentVerified: Boolean(data.isPaymentVerified),
+          };
+          localStorage.setItem("user", JSON.stringify(userData));
+          storeAuthTokens({
+            accessToken: data.accessToken || result.accessToken || result.token,
+            refreshToken: data.refreshToken || result.refreshToken,
+          });
+
+          if (systemUserId) {
             localStorage.removeItem(`isSetupCompleted_${systemUserId}`);
             localStorage.removeItem(`isOnboardingCompleted_${systemUserId}`);
-            localStorage.removeItem("isSetupCompleted");
-          } else if (result.token) {
-            localStorage.setItem("token", result.token);
           }
-
-          handleAuthenticate(false);
-          return;
-        } else {
-          const errorData = await regResponse.json().catch(() => null);
-          setErrorMsg(errorData?.message || "Registration failed. Please try again.");
+          localStorage.removeItem("isSetupCompleted");
+        } else if (result?.token) {
+          storeAuthTokens({
+            accessToken: result.token,
+            refreshToken: result.refreshToken,
+          });
         }
+
+        handleAuthenticate(false);
+        return;
+      } else {
+        const errorData = await regResponse.json().catch(() => null);
+        setErrorMsg(
+          errorData?.message || "Registration failed. Please try again.",
+        );
       }
     } catch (error) {
       console.error("Auth Error:", error);
@@ -546,42 +863,105 @@ export function AuthPage({ mode = "login" }) {
 
           <div className="text-center lg:text-left space-y-2">
             <h2 className="text-3xl font-bold tracking-tight">
-              {isLogin ? "Sign in" : "Create an account"}
+              {isLogin
+                ? "Sign in"
+                : isRegister
+                  ? "Create an account"
+                  : isForgotStep1
+                    ? "Forgot password"
+                    : "Reset password"}
             </h2>
             <p className="text-muted-foreground">
               {isLogin
-                ? "Enter your username or mobile number to access your account"
-                : "Enter your details below to create your account"}
+                ? "Enter your email, mobile number, or business name to access your account"
+                : isRegister
+                  ? "Enter your details below to create your account"
+                  : isForgotStep1
+                    ? "Enter your registered email, mobile number, or business name to receive a reset code"
+                    : `Enter the 6-digit code and set a new password${resetTarget?.value ? ` for ${resetTarget.value}` : ""}`}
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-6 mt-8">
+          <form onSubmit={handleSubmit} noValidate className="space-y-6 mt-8">
+            {successMsg && (
+              <div className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-sm p-3 rounded-md border border-emerald-500/20">
+                {successMsg}
+              </div>
+            )}
+
             {errorMsg && (
-              <div className="bg-destructive/15 text-destructive text-sm p-3 rounded-md border border-destructive/20">
-                {errorMsg}
+              <div className="bg-destructive/15 text-destructive text-sm p-3 rounded-md border border-destructive/20 space-y-1">
+                <p>{errorMsg}</p>
+                {isForgotStep2 && needsNewOtp && (
+                  <p className="text-xs opacity-90">
+                    {resendCooldown > 0
+                      ? `Please request a fresh reset code once the ${resendCooldown}s cooldown ends.`
+                      : "Please click \"Resend Code\" below to request a fresh reset code."}
+                  </p>
+                )}
               </div>
             )}
 
             <div className="space-y-4">
-              {isLogin ? (
-                <div className="space-y-2 relative">
-                  <Label htmlFor="businessOrMobile">
-                    Business Name or Mobile Number
-                  </Label>
-                  <div className="relative">
-                    <User className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
-                    <Input
-                      id="businessOrMobile"
-                      type="text"
-                      placeholder="Enter business name or mobile number"
-                      className="pl-10"
-                      value={businessOrMobile}
-                      onChange={(e) => setBusinessOrMobile(e.target.value)}
-                      required
-                    />
+              {isLogin && (
+                <>
+                  <div className="space-y-2 relative">
+                    <Label htmlFor="identifier">
+                      Email, Mobile Number, or Business Name
+                    </Label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="identifier"
+                        type="text"
+                        placeholder="Enter email, mobile number, or business name"
+                        className="pl-10"
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        required
+                      />
+                    </div>
                   </div>
-                </div>
-              ) : (
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="password">Password</Label>
+                      <button
+                        type="button"
+                        onClick={openForgotPassword}
+                        className="text-sm font-medium text-[#c1552c] hover:underline"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="password"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="••••••••"
+                        className="pl-10 pr-10"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-5 w-5" />
+                        ) : (
+                          <Eye className="h-5 w-5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {isRegister && (
                 <>
                   <div className="space-y-2 relative">
                     <Label htmlFor="businessName">Business Name</Label>
@@ -632,7 +1012,23 @@ export function AuthPage({ mode = "login" }) {
                   </div>
 
                   <div className="space-y-2 relative">
-                    <Label htmlFor="language">Language</Label>
+                    <Label htmlFor="email">Email Address</Label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="email"
+                        type="email"
+                        placeholder="Enter your email address"
+                        className="pl-10"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 relative">
+                    <Label htmlFor="language">Language (Optional)</Label>
                     <div className="relative">
                       <Globe className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
                       <Input
@@ -642,98 +1038,256 @@ export function AuthPage({ mode = "login" }) {
                         className="pl-10"
                         value={language}
                         onChange={(e) => setLanguage(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="password">Password</Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="password"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="••••••••"
+                        className="pl-10 pr-10"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
                         required
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-5 w-5" />
+                        ) : (
+                          <Eye className="h-5 w-5" />
+                        )}
+                      </button>
                     </div>
                   </div>
                 </>
               )}
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="password">Password</Label>
-                  {isLogin && (
-                    <a
-                      href="#"
-                      className="text-sm font-medium text-[#c1552c] hover:underline"
-                    >
-                      Forgot password?
-                    </a>
-                  )}
+              {isForgotStep1 && (
+                <div className="space-y-2 relative">
+                  <Label htmlFor="forgotIdentifier">
+                    Email, Mobile Number, or Business Name
+                  </Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                    <Input
+                      id="forgotIdentifier"
+                      type="text"
+                      placeholder="Enter email, mobile number, or business name"
+                      className="pl-10"
+                      value={forgotIdentifier}
+                      onChange={(e) => setForgotIdentifier(e.target.value)}
+                      required
+                    />
+                  </div>
                 </div>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
-                  <Input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    placeholder="••••••••"
-                    className="pl-10 pr-10"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
-                  >
-                    {showPassword ? (
-                      <EyeOff className="h-5 w-5" />
-                    ) : (
-                      <Eye className="h-5 w-5" />
-                    )}
-                  </button>
-                </div>
-              </div>
+              )}
+
+              {isForgotStep2 && (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="otp">6-Digit Reset Code</Label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorMsg("");
+                          setSuccessMsg("");
+                          setNeedsNewOtp(false);
+                          setView("forgot-step-1");
+                        }}
+                        className="text-xs font-medium text-[#c1552c] hover:underline"
+                      >
+                        Change account
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <KeyRound className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        placeholder="Enter 6-digit code"
+                        className="pl-10 tracking-widest"
+                        value={otp}
+                        onChange={(e) =>
+                          setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                        }
+                        required
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      This verification code expires in 10 minutes.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="newPassword">New Password</Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="newPassword"
+                        type={showNewPassword ? "text" : "password"}
+                        placeholder="Minimum 6 characters"
+                        className="pl-10 pr-10"
+                        minLength={6}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword(!showNewPassword)}
+                        className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
+                      >
+                        {showNewPassword ? (
+                          <EyeOff className="h-5 w-5" />
+                        ) : (
+                          <Eye className="h-5 w-5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="confirmPassword">Confirm New Password</Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 h-5 w-5 text-muted-foreground" />
+                      <Input
+                        id="confirmPassword"
+                        type={showConfirmPassword ? "text" : "password"}
+                        placeholder="Re-enter new password"
+                        className="pl-10 pr-10"
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowConfirmPassword(!showConfirmPassword)
+                        }
+                        className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground"
+                      >
+                        {showConfirmPassword ? (
+                          <EyeOff className="h-5 w-5" />
+                        ) : (
+                          <Eye className="h-5 w-5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <Button
               type="submit"
-              disabled={isLoading}
+              disabled={
+                isLoading ||
+                (isForgotStep1 &&
+                  resendCooldown > 0 &&
+                  (step1RateLimited ||
+                    forgotIdentifier.trim() === resetTarget?.value))
+              }
               className="w-full bg-[#c1552c] hover:bg-[#a84a26] text-white disabled:opacity-70"
             >
               {isLoading
                 ? "Please wait..."
                 : isLogin
                   ? "Sign in"
-                  : "Create account"}
+                  : isRegister
+                    ? "Create account"
+                    : isForgotStep1
+                      ? resendCooldown > 0 &&
+                        (step1RateLimited ||
+                          forgotIdentifier.trim() === resetTarget?.value)
+                        ? `Wait ${resendCooldown}s before requesting`
+                        : "Send Reset Code"
+                      : "Reset Password"}
               {!isLoading && <ArrowRight className="ml-2 h-4 w-4" />}
             </Button>
+
+            {isForgotStep2 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={resendCooldown > 0 || isResending || isLoading}
+                onClick={handleResendOtp}
+                className="w-full flex items-center justify-center gap-2"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${isResending ? "animate-spin" : ""}`}
+                />
+                {isResending
+                  ? "Sending code..."
+                  : resendCooldown > 0
+                    ? `Resend Code (${resendCooldown}s)`
+                    : "Resend Code"}
+              </Button>
+            )}
           </form>
 
-          <div className="relative my-8">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-border" />
+          {isForgotFlow ? (
+            <div className="mt-6 text-center">
+              <button
+                type="button"
+                onClick={backToLogin}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-[#c1552c] hover:underline"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back to Sign in
+              </button>
             </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-background px-2 text-muted-foreground">
-                Or continue with
-              </span>
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="relative my-8">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t border-border" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                  <span className="bg-background px-2 text-muted-foreground">
+                    Or continue with
+                  </span>
+                </div>
+              </div>
 
-          <div className="flex flex-col gap-4">
-            <Button
-              variant="outline"
-              type="button"
-              className="w-full flex justify-center gap-2 border-[#c1552c]/50 text-[#c1552c] hover:bg-[#c1552c]/10"
-              onClick={() => handleAuthenticate(true)}
-            >
-              <CalendarClock className="w-4 h-4" />
-              Start 15-Day Free Demo
-            </Button>
+              <div className="flex flex-col gap-4">
+                <Button
+                  variant="outline"
+                  type="button"
+                  className="w-full flex justify-center gap-2 border-[#c1552c]/50 text-[#c1552c] hover:bg-[#c1552c]/10"
+                  onClick={() => handleAuthenticate(true)}
+                >
+                  <CalendarClock className="w-4 h-4" />
+                  Start 15-Day Free Demo
+                </Button>
+              </div>
 
-          </div>
-
-          <div className="mt-8 text-center text-sm text-muted-foreground">
-            {isLogin ? "Don't have an account? " : "Already have an account? "}
-            <Link
-              href={isLogin ? "/register" : "/login"}
-              className="font-medium text-[#c1552c] hover:underline"
-            >
-              {isLogin ? "Register now" : "Sign in"}
-            </Link>
-          </div>
+              <div className="mt-8 text-center text-sm text-muted-foreground">
+                {isLogin
+                  ? "Don't have an account? "
+                  : "Already have an account? "}
+                <Link
+                  href={isLogin ? "/register" : "/login"}
+                  className="font-medium text-[#c1552c] hover:underline"
+                >
+                  {isLogin ? "Register now" : "Sign in"}
+                </Link>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

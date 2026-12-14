@@ -1,5 +1,6 @@
 import prisma, { als } from "../../config/database.js";
 import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
+import { wakeMessageWorker } from "../../../worker/messageWorker.js";
 
 export async function createStudent(req, res) {
   try {
@@ -372,6 +373,10 @@ export async function createStudent(req, res) {
         schedule,
       };
     });
+
+    if (!result.skippedWhatsAppReason && (enableOnboardingMsg || enableReminderMsg || enableCompletionMsg)) {
+      wakeMessageWorker();
+    }
 
     return res.status(201).json({
       status: true,

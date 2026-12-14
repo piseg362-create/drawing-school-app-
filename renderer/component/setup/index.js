@@ -17,7 +17,7 @@ import Instructor from "./instructor";
 import Car from "./car";
 import Package from "./package";
 import { CarLoaderCompact } from "../../../component/loader/CarLoader";
-import { fetchApi, WHATSAPP_VERIFY_SETUP_API, getSystemId } from "../../lib/api";
+import { fetchApi, WHATSAPP_VERIFY_SETUP_API, getSystemId, storeAuthTokens, clearAuthTokens } from "../../lib/api";
 import {
   CheckCircle2,
   CreditCard,
@@ -395,8 +395,11 @@ const Index = () => {
               return;
             }
 
-            if (verifyData?.data?.accessToken) {
-              localStorage.setItem("token", verifyData.data.accessToken);
+            if (verifyData?.data?.accessToken || verifyData?.data?.refreshToken) {
+              storeAuthTokens({
+                accessToken: verifyData.data.accessToken,
+                refreshToken: verifyData.data.refreshToken,
+              });
             }
 
             const updatedUser = { ...(userObj || {}), isPaymentVerified: true };
@@ -414,11 +417,8 @@ const Index = () => {
               }),
             });
             if (!localLicenseRes.ok) {
-              await fetchApi("/payment/license", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ simulate: true }),
-              }).catch(() => {});
+              const localErr = await localLicenseRes.json().catch(() => ({}));
+              console.warn("Local license sync notice:", localErr?.message || localLicenseRes.status);
             }
 
             setPaymentLoading(false);
@@ -478,7 +478,7 @@ const Index = () => {
     localStorage.removeItem("isDemoMode");
     localStorage.removeItem("demoStartDate");
     localStorage.removeItem("user");
-    localStorage.removeItem("token");
+    clearAuthTokens();
     localStorage.removeItem("isSetupCompleted");
     window.location.href = "/login";
   };

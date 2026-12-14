@@ -14,3 +14,11 @@ next-env.d.ts
 
 # environment variables
 .env
+
+# local code signing certificates
+*.p12
+*.pfx
+*.cer
+*.crt
+*.key
+*.pem

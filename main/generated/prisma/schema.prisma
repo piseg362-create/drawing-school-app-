@@ -230,6 +230,7 @@ model SchoolSetUp {
   enableAttendanceReminder   Boolean  @default(true)
   reminderBeforeMinutes      Int      @default(60)
   lastAttendanceReminderDate String?
+  whatsappLockHash           String?
 }
 
 model Student {

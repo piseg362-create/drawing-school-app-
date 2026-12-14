@@ -17,8 +17,22 @@ files:
 extraResources:
   - from: resources/prod-empty.db
     to: dev.db
-  - from: .env
-    to: .env
+mac:
+  category: public.app-category.business
+  icon: resources/icon.icns
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
 win:
   target:
     - target: nsis
@@ -26,7 +40,13 @@ win:
         - x64
   icon: resources/icon.ico
   requestedExecutionLevel: asInvoker
-  verifyUpdateCodeSignature: false
+  signAndEditExecutable: true
+  signExecutable: true
+  verifyUpdateCodeSignature: true
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
+    rfc3161TimeStampServer: http://timestamp.digicert.com
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

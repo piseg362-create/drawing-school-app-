@@ -126,30 +126,8 @@ if (isProd) {
   // Start the background disk space monitor
   startDiskSpaceMonitor()
 
-  // Wait for internet connection on startup
   if (!net.isOnline()) {
-    console.log('No internet detected. Waiting for connection...')
-    
-    new Notification({
-      title: 'App Waiting',
-      body: 'Waiting for internet connection to start services...'
-    }).show()
-
-    await new Promise<void>((resolve) => {
-      const interval = setInterval(() => {
-        if (net.isOnline()) {
-          clearInterval(interval)
-          console.log('Internet connected!')
-          
-          new Notification({
-            title: 'Internet Connected',
-            body: 'Starting application services now!'
-          }).show()
-          
-          resolve()
-        }
-      }, 5000)
-    })
+    console.log('Starting in offline mode (no internet connection detected).')
   }
 
   powerSaveBlocker.start('prevent-app-suspension')

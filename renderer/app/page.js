@@ -36,7 +36,7 @@ import { CalendarTab } from "../component/tabs/CalendarTab";
 import { AttendanceTab } from "../component/tabs/AttendanceTab";
 import Index from "../component/setup";
 import { LicensePaymentModal } from "../components/LicensePaymentModal";
-import { fetchApi } from "../lib/api";
+import { fetchApi, clearAuthTokens } from "../lib/api";
 import { LanguageSwitcher } from "@/component/LanguageSwitcher";
 
 const NAV_ITEMS = [
@@ -149,17 +149,25 @@ export default function HomePage() {
       return;
     }
     
+    let parsedUser = null;
     try {
       const userStr = localStorage.getItem("user");
-      if (userStr) setUser(JSON.parse(userStr));
+      if (userStr) {
+        parsedUser = JSON.parse(userStr);
+        setUser(parsedUser);
+      }
     } catch (e) {
       console.error(e);
     }
     
     setIsAuthenticated(true);
 
-    // Always check DB for demo status
+    // Always check DB for demo status unless account already verified payment
     async function checkDemoStatus() {
+      if (parsedUser?.isPaymentVerified) {
+        setIsChecking(false);
+        return;
+      }
       try {
         const res = await fetchApi("/demo-status");
         if (res.ok) {
@@ -215,7 +223,7 @@ export default function HomePage() {
     localStorage.removeItem("isDemoMode");
     localStorage.removeItem("demoStartDate");
     localStorage.removeItem("user");
-    localStorage.removeItem("token");
+    clearAuthTokens();
     localStorage.removeItem("isSetupCompleted");
     setIsAuthenticated(false);
     window.location.href = "/login";

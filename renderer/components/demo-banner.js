@@ -27,13 +27,25 @@ export function DemoBanner() {
     }
   };
 
+  const isAuthRoute =
+    pathname?.startsWith("/login") ||
+    pathname?.startsWith("/register") ||
+    pathname?.startsWith("/forgot-password");
+
   useEffect(() => {
-    const user = localStorage.getItem("user");
-    if (user) {
-      setIsVerified(true);
+    if (isAuthRoute) return;
+    try {
+      const userStr = localStorage.getItem("user");
+      if (userStr) {
+        const userObj = JSON.parse(userStr);
+        setIsVerified(Boolean(userObj?.isPaymentVerified));
+        if (userObj?.isPaymentVerified) return;
+      }
+    } catch {
+      // Ignore parse errors
     }
     fetchStatus();
-  }, []);
+  }, [isAuthRoute]);
 
   const handlePaymentSuccess = () => {
     // Re-fetch status to clear demo banner
@@ -41,7 +53,7 @@ export function DemoBanner() {
   };
 
   // Hide on auth screens
-  if (pathname === "/login" || pathname === "/register") {
+  if (isAuthRoute) {
     return null;
   }
 

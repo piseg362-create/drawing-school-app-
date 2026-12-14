@@ -15,8 +15,14 @@ export async function createRazorpayOrder(req, res) {
       });
     }
 
-    const key_id = process.env.RAZORPAY_KEY_ID || "rzp_live_TjivMCRAk7MwAv";
-    const key_secret = process.env.RAZORPAY_KEY_SECRET || "E86e18zTbrJKGur9lSdIB1GC";
+    const key_id = process.env.RAZORPAY_KEY_ID;
+    const key_secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!key_id || !key_secret) {
+      return res.status(500).json({
+        success: false,
+        message: "Razorpay credentials are not configured on the server.",
+      });
+    }
 
     const instance = new Razorpay({
       key_id,
@@ -45,29 +51,20 @@ export async function createRazorpayOrder(req, res) {
 
 export async function processLicensePayment(req, res) {
   try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature, simulate } = req.body;
-    
-    // Fallback for simulation mode before actual keys are provided
-    if (simulate) {
-      let demo = await prisma.demoStatus.findFirst({});
-      if (demo) {
-        await prisma.demoStatus.update({
-          where: { id: demo.id },
-          data: { isDemo: false }
-        });
-      }
-      return res.status(200).json({
-        success: true,
-        message: "Payment simulated successfully. License activated.",
-      });
-    }
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
 
-    // Actual Signature Verification
+    // Signature Verification
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return res.status(400).json({ success: false, message: "Missing Razorpay payment parameters." });
     }
 
-    const secret = process.env.RAZORPAY_KEY_SECRET || "E86e18zTbrJKGur9lSdIB1GC";
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!secret) {
+      return res.status(500).json({
+        success: false,
+        message: "Razorpay verification secret is not configured.",
+      });
+    }
     const body = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSignature = crypto
       .createHmac("sha256", secret)

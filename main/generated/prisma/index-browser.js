@@ -269,7 +269,8 @@ exports.Prisma.SchoolSetUpScalarFieldEnum = {
   workingEndTime: 'workingEndTime',
   enableAttendanceReminder: 'enableAttendanceReminder',
   reminderBeforeMinutes: 'reminderBeforeMinutes',
-  lastAttendanceReminderDate: 'lastAttendanceReminderDate'
+  lastAttendanceReminderDate: 'lastAttendanceReminderDate',
+  whatsappLockHash: 'whatsappLockHash'
 };
 
 exports.Prisma.StudentScalarFieldEnum = {

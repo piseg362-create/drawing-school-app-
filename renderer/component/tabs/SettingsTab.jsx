@@ -1,8 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from "react-i18next";
 import { fetchApi } from "../../lib/api";
 import { toast } from "sonner";
-import { Clock, Bell, Check, Sparkles, Send, Settings } from "lucide-react";
+import {
+  Clock,
+  Bell,
+  Settings,
+  Building2,
+  CreditCard,
+  Shield,
+  ShieldCheck,
+  HardDriveDownload,
+  Upload,
+  Lock,
+  CheckCircle2,
+} from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 export function SettingsTab() {
   const { t } = useTranslation();
@@ -24,6 +46,12 @@ export function SettingsTab() {
   });
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+  const [backingUp, setBackingUp] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [pendingRestoreFile, setPendingRestoreFile] = useState(null);
+  const [waLockEnabled, setWaLockEnabled] = useState(null);
+  const [licenseInfo, setLicenseInfo] = useState(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     fetchApi("/school-setup")
@@ -47,7 +75,81 @@ export function SettingsTab() {
         }
       })
       .catch(console.error);
+
+    fetchApi("/whatsapp/lock-status")
+      .then(res => res.json())
+      .then(data => {
+        if (data?.status && data?.data) {
+          setWaLockEnabled(Boolean(data.data.hasLock));
+        }
+      })
+      .catch(() => {});
+
+    fetchApi("/demo-status")
+      .then(res => res.json())
+      .then(data => {
+        if (data?.success) {
+          setLicenseInfo(data);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleDownloadBackup = async () => {
+    if (backingUp) return;
+    setBackingUp(true);
+    try {
+      const res = await fetchApi("/backup/download");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData.message || "Failed to download backup.");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `school-desk-backup-${new Date().toISOString().slice(0, 10)}.db`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Database backup downloaded! Save or move it to your USB Pendrive.");
+    } catch (err) {
+      console.error("Backup download error:", err);
+      toast.error("Error downloading database backup.");
+    } finally {
+      setBackingUp(false);
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestoreFile || restoring) return;
+    setRestoring(true);
+    try {
+      const formData = new FormData();
+      formData.append("dbfile", pendingRestoreFile);
+      const res = await fetchApi("/backup/restore", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast.success("Database restored successfully! Restarting application...");
+        setPendingRestoreFile(null);
+        if (window.ipc) {
+          setTimeout(() => window.ipc.send("restart-app"), 800);
+        }
+      } else {
+        toast.error(data.message || "Failed to restore database.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Error restoring database.");
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   const handleTestNotification = async () => {
     try {
@@ -67,6 +169,10 @@ export function SettingsTab() {
   };
 
   const handleSaveSchool = async () => {
+    if (!schoolData.name.trim() || !schoolData.mobile.trim()) {
+      toast.error("School Name and Contact Phone are required.");
+      return;
+    }
     setSaving(true);
     setSaveMessage("");
     try {
@@ -75,12 +181,17 @@ export function SettingsTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(schoolData)
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success !== false) {
         setSaveMessage("Saved successfully!");
+        toast.success("School settings saved!");
         setTimeout(() => setSaveMessage(""), 3000);
+      } else {
+        toast.error(data.message || "Failed to save school settings.");
       }
     } catch (e) {
       console.error(e);
+      toast.error("Network error while saving school settings.");
     } finally {
       setSaving(false);
     }
@@ -93,48 +204,52 @@ export function SettingsTab() {
         <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm p-4 transition-colors duration-300">
           <h2 className="text-sm font-bold text-gray-400 dark:text-[#5a5f6e] uppercase tracking-wider mb-4 px-3">{t("Configuration")}</h2>
           <nav className="space-y-1">
-            <button 
+            <button
+              type="button"
               onClick={() => setActiveSection('school')}
-              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                activeSection === 'school' 
-                  ? 'bg-orange-50 dark:bg-orange-900/20 text-[#c1552c]' 
+              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                activeSection === 'school'
+                  ? 'bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c]'
                   : 'text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]'
               }`}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+              <Building2 className="w-[18px] h-[18px] mr-3 shrink-0" />
               {t("School Profile")}
             </button>
-            <button 
+            <button
+              type="button"
               onClick={() => setActiveSection('notifications')}
-              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                activeSection === 'notifications' 
-                  ? 'bg-orange-50 dark:bg-orange-900/20 text-[#c1552c]' 
+              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                activeSection === 'notifications'
+                  ? 'bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c]'
                   : 'text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]'
               }`}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <Bell className="w-[18px] h-[18px] mr-3 shrink-0" />
               {t("Notifications")}
             </button>
-            <button 
+            <button
+              type="button"
               onClick={() => setActiveSection('billing')}
-              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                activeSection === 'billing' 
-                  ? 'bg-orange-50 dark:bg-orange-900/20 text-[#c1552c]' 
+              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                activeSection === 'billing'
+                  ? 'bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c]'
                   : 'text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]'
               }`}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-              {t("Billing & Packages")}
+              <CreditCard className="w-[18px] h-[18px] mr-3 shrink-0" />
+              {t("Billing & Licensing")}
             </button>
-            <button 
+            <button
+              type="button"
               onClick={() => setActiveSection('security')}
-              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                activeSection === 'security' 
-                  ? 'bg-orange-50 dark:bg-orange-900/20 text-[#c1552c]' 
+              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                activeSection === 'security'
+                  ? 'bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c]'
                   : 'text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]'
               }`}
             >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-3"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              <Shield className="w-[18px] h-[18px] mr-3 shrink-0" />
               {t("Security")}
             </button>
           </nav>
@@ -145,120 +260,182 @@ export function SettingsTab() {
       <div className="flex-1 bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300">
         
         {activeSection === 'school' && (
-          <div className="p-8">
-            <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] mb-6">School Profile</h2>
-            <div className="space-y-6 max-w-2xl">
+          <div className="p-5 sm:p-8">
+            <div className="mb-6 sm:mb-8">
+              <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] flex items-center justify-center shrink-0">
+                  <Building2 className="w-5 h-5" />
+                </span>
+                <span>{t("School Profile")}</span>
+              </h2>
+              <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">
+                {t("Manage your driving school details, operating hours, and reminder schedule.")}
+              </p>
+            </div>
+
+            <div className="space-y-6 max-w-4xl">
               {/* Form Fields */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">School Name</label>
-                  <input type="text" value={schoolData.name} onChange={e => setSchoolData({...schoolData, name: e.target.value})} className="w-full bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
+                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">
+                    {t("School Name")}
+                  </label>
+                  <input
+                    type="text"
+                    value={schoolData.name}
+                    placeholder="e.g. Elite Driving School"
+                    onChange={e => setSchoolData({ ...schoolData, name: e.target.value })}
+                    className="w-full bg-gray-50/50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] placeholder:text-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors"
+                  />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">Support Email</label>
-                  <input type="email" value={schoolData.email} onChange={e => setSchoolData({...schoolData, email: e.target.value})} className="w-full bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
+                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">
+                    {t("Support Email")}
+                  </label>
+                  <input
+                    type="email"
+                    value={schoolData.email}
+                    placeholder="support@yourschool.com"
+                    onChange={e => setSchoolData({ ...schoolData, email: e.target.value })}
+                    className="w-full bg-gray-50/50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] placeholder:text-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors"
+                  />
                 </div>
                 <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">Office Address</label>
-                  <input type="text" value={schoolData.address} onChange={e => setSchoolData({...schoolData, address: e.target.value})} className="w-full bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
+                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">
+                    {t("Office Address")}
+                  </label>
+                  <input
+                    type="text"
+                    value={schoolData.address}
+                    placeholder="123 Main Road, City, State"
+                    onChange={e => setSchoolData({ ...schoolData, address: e.target.value })}
+                    className="w-full bg-gray-50/50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] placeholder:text-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors"
+                  />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">Contact Phone</label>
-                  <input type="text" value={schoolData.mobile} onChange={e => setSchoolData({...schoolData, mobile: e.target.value})} className="w-full bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
+                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">
+                    {t("Contact Phone")}
+                  </label>
+                  <input
+                    type="text"
+                    value={schoolData.mobile}
+                    placeholder="+91 98765 43210"
+                    onChange={e => setSchoolData({ ...schoolData, mobile: e.target.value })}
+                    className="w-full bg-gray-50/50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] placeholder:text-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors"
+                  />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">Global Payment Reminder Delay (Days)</label>
-                  <div className="flex items-center gap-2">
-                    <input type="number" value={schoolData.reminderDays} onChange={e => setSchoolData({...schoolData, reminderDays: parseInt(e.target.value) || 0})} className="w-24 bg-transparent border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors" />
-                    <span className="text-sm text-gray-500">Days after Course Start</span>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-[#cfd3da] mb-1.5">
+                    {t("Global Payment Reminder Delay (Days)")}
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      value={schoolData.reminderDays}
+                      onChange={e => setSchoolData({ ...schoolData, reminderDays: parseInt(e.target.value, 10) || 0 })}
+                      className="w-24 bg-gray-50/50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2.5 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c] transition-colors"
+                    />
+                    <span className="text-sm text-gray-500 dark:text-[#8a8d96]">
+                      {t("Days after Course Start")}
+                    </span>
                   </div>
                 </div>
 
                 {/* Working Hours & Daily Attendance Reminder Settings */}
-                <div className="md:col-span-2 pt-4 border-t border-gray-100 dark:border-[#2c3242]">
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <h4 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] flex items-center">
-                        <Clock className="w-4 h-4 mr-2 text-[#c1552c]" /> Working Hours & End-of-Day Attendance Reminder
-                      </h4>
-                      <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-0.5">
-                        Set your school's daily operating hours. A reminder notification will automatically trigger ~1 hour before closing if attendance has not been recorded.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 bg-orange-50/20 dark:bg-[#1a1e28]/50 p-4 rounded-xl border border-orange-100 dark:border-[#2c3242]">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1">
-                        Work Start Time
-                      </label>
-                      <input
-                        type="time"
-                        value={schoolData.workingStartTime}
-                        onChange={e => setSchoolData({...schoolData, workingStartTime: e.target.value})}
-                        className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1">
-                        Work End / Closing Time
-                      </label>
-                      <input
-                        type="time"
-                        value={schoolData.workingEndTime}
-                        onChange={e => setSchoolData({...schoolData, workingEndTime: e.target.value})}
-                        className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1">
-                        Reminder Trigger Window
-                      </label>
-                      <select
-                        value={schoolData.reminderBeforeMinutes}
-                        onChange={e => setSchoolData({...schoolData, reminderBeforeMinutes: parseInt(e.target.value, 10)})}
-                        className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
-                      >
-                        <option value={30}>30 mins before closing</option>
-                        <option value={45}>45 mins before closing</option>
-                        <option value={60}>60 mins (1 hour) before closing</option>
-                        <option value={90}>90 mins (1.5 hours) before closing</option>
-                        <option value={120}>2 hours before closing</option>
-                      </select>
-                    </div>
-
-                    <div className="flex flex-col justify-end">
-                      <div className="flex items-center space-x-2 pt-2">
-                        <input
-                          type="checkbox"
-                          id="enableAttendanceReminder"
-                          checked={schoolData.enableAttendanceReminder}
-                          onChange={e => setSchoolData({...schoolData, enableAttendanceReminder: e.target.checked})}
-                          className="w-4 h-4 text-[#c1552c] rounded border-gray-300 focus:ring-[#c1552c]"
-                        />
-                        <label htmlFor="enableAttendanceReminder" className="text-xs font-semibold text-gray-700 dark:text-[#cfd3da] cursor-pointer">
-                          Enable Daily Reminder
-                        </label>
+                <div className="md:col-span-2 pt-5 border-t border-gray-100 dark:border-[#2c3242]">
+                  <div className="bg-orange-50/35 dark:bg-[#171a22]/70 p-5 rounded-xl border border-orange-200/70 dark:border-[#2c3242] space-y-4">
+                    <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                      <div>
+                        <h4 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2">
+                          <Clock className="w-4 h-4 text-[#c1552c] shrink-0" />
+                          <span>{t("Working Hours & End-of-Day Attendance Reminder")}</span>
+                        </h4>
+                        <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-1">
+                          {t("Set your daily operating hours. A reminder triggers")} {schoolData.reminderBeforeMinutes || 60} {t("mins before closing if staff attendance has not been recorded.")}
+                        </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleTestNotification}
-                        className="mt-2 inline-flex items-center justify-center space-x-1.5 px-3 py-1.5 bg-orange-100 hover:bg-orange-200 dark:bg-orange-950/40 dark:hover:bg-orange-900/60 text-[#c1552c] rounded-lg text-xs font-bold transition-colors cursor-pointer"
-                        title="Send a sample notification right now to see how it looks"
-                      >
-                        <Bell className="w-3.5 h-3.5" />
-                        <span>Test Notification</span>
-                      </button>
+
+                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        <label
+                          htmlFor="enableAttendanceReminder"
+                          className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-[#cfd3da] cursor-pointer select-none whitespace-nowrap"
+                        >
+                          <input
+                            type="checkbox"
+                            id="enableAttendanceReminder"
+                            checked={schoolData.enableAttendanceReminder}
+                            onChange={e => setSchoolData({ ...schoolData, enableAttendanceReminder: e.target.checked })}
+                            className="w-4 h-4 accent-[#c1552c] rounded border-gray-300 dark:border-[#3a3d45] cursor-pointer"
+                          />
+                          <span>{t("Enable Daily Reminder")}</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleTestNotification}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[#c1552c]/10 hover:bg-[#c1552c]/20 text-[#c1552c] border border-[#c1552c]/25 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                          title="Send a sample notification right now to see how it looks"
+                        >
+                          <Bell className="w-3.5 h-3.5 shrink-0" />
+                          <span>{t("Test Notification")}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
+                          {t("Work Start Time")}
+                        </label>
+                        <input
+                          type="time"
+                          value={schoolData.workingStartTime}
+                          onChange={e => setSchoolData({ ...schoolData, workingStartTime: e.target.value })}
+                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
+                          {t("Work End / Closing Time")}
+                        </label>
+                        <input
+                          type="time"
+                          value={schoolData.workingEndTime}
+                          onChange={e => setSchoolData({ ...schoolData, workingEndTime: e.target.value })}
+                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
+                          {t("Reminder Trigger Window")}
+                        </label>
+                        <select
+                          value={schoolData.reminderBeforeMinutes}
+                          onChange={e => setSchoolData({ ...schoolData, reminderBeforeMinutes: parseInt(e.target.value, 10) })}
+                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                        >
+                          <option value={30}>30 mins before closing</option>
+                          <option value={45}>45 mins before closing</option>
+                          <option value={60}>60 mins (1 hour) before closing</option>
+                          <option value={90}>90 mins (1.5 hours) before closing</option>
+                          <option value={120}>2 hours before closing</option>
+                        </select>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
               <div className="pt-6 border-t border-gray-200 dark:border-[#2c3242] flex items-center justify-end gap-4">
-                {saveMessage && <span className="text-sm text-green-600 dark:text-green-400 font-medium">{saveMessage}</span>}
-                <button disabled={saving} onClick={handleSaveSchool} className="bg-[#c1552c] hover:bg-[#a64724] disabled:opacity-50 text-white font-medium rounded-lg px-6 py-2 transition-colors duration-200 shadow-md shadow-[#c1552c]/20">
+                {saveMessage && <span className="text-sm text-emerald-600 dark:text-emerald-400 font-medium">{saveMessage}</span>}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveSchool}
+                  className="bg-[#c1552c] hover:bg-[#a64724] disabled:opacity-50 text-white font-semibold rounded-lg px-6 py-2.5 text-sm transition-colors duration-200 shadow-md shadow-[#c1552c]/20 cursor-pointer"
+                >
                   {saving ? "Saving..." : t("Save Changes")}
                 </button>
               </div>
@@ -409,12 +586,14 @@ export function SettingsTab() {
 
         {/* Billing Section */}
         {activeSection === 'billing' && (
-          <div className="p-8">
-            <div className="flex items-center justify-between mb-8">
+          <div className="p-5 sm:p-8">
+            <div className="flex items-center justify-between mb-6 sm:mb-8">
               <div>
-                <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center">
-                  <svg className="w-6 h-6 mr-2 text-[#c1552c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" ry="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
-                  {t("Billing & Licensing")}
+                <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] flex items-center justify-center shrink-0">
+                    <CreditCard className="w-5 h-5" />
+                  </span>
+                  <span>{t("Billing & Licensing")}</span>
                 </h2>
                 <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Manage your software license and API usage costs.</p>
               </div>
@@ -422,18 +601,28 @@ export function SettingsTab() {
 
             <div className="space-y-6">
               {/* Software License */}
-              <div className="bg-gradient-to-r from-indigo-50 to-blue-50 dark:from-indigo-950/30 dark:to-blue-900/20 border border-indigo-100 dark:border-indigo-900/50 rounded-xl p-6">
-                <div className="flex justify-between items-center">
+              <div className="bg-gradient-to-r from-[#c1552c]/10 via-orange-50/70 to-amber-50/50 dark:from-[#c1552c]/20 dark:via-[#232734] dark:to-[#1e222d] border border-[#c1552c]/25 dark:border-[#c1552c]/30 rounded-xl p-6">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
                   <div>
-                    <h3 className="text-lg font-bold text-indigo-900 dark:text-indigo-300">Pro License (Yearly)</h3>
-                    <p className="text-sm text-indigo-700/80 dark:text-indigo-400/80 mt-1">Full access to CRM, Scheduling, and Analytics.</p>
+                    <h3 className="text-lg font-bold text-gray-900 dark:text-[#f2e9de]">Driving School Pro License</h3>
+                    <p className="text-sm text-gray-600 dark:text-[#a8967b] mt-1">Full access to CRM, Scheduling, Attendance, Payroll, and Analytics.</p>
                   </div>
-                  <div className="text-right flex flex-col items-end">
-                    <div className="flex flex-col items-end">
-                      <span className="text-sm font-medium text-indigo-400 line-through">₹15,999</span>
-                      <div className="text-2xl font-black text-indigo-900 dark:text-indigo-300 -mt-1">₹11,499</div>
+                  <div className="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-2">
+                    <div className="flex sm:flex-col items-baseline sm:items-end gap-2 sm:gap-0">
+                      <span className="text-sm font-medium text-gray-400 dark:text-[#8a8d96] line-through">₹15,999</span>
+                      <div className="text-2xl font-black text-[#c1552c]">₹11,499</div>
                     </div>
-                    <span className="inline-block mt-2 px-2.5 py-0.5 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold rounded-full">Active</span>
+                    {licenseInfo?.isDemo ? (
+                      <span className="inline-block px-2.5 py-0.5 bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 text-xs font-bold rounded-full whitespace-nowrap">
+                        {licenseInfo.isExpired
+                          ? "Trial Expired"
+                          : `Trial (${licenseInfo.remainingDays}d left)`}
+                      </span>
+                    ) : (
+                      <span className="inline-block px-2.5 py-0.5 bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-bold rounded-full whitespace-nowrap">
+                        Active License
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -467,115 +656,172 @@ export function SettingsTab() {
 
         {/* Security Section */}
         {activeSection === 'security' && (
-          <div className="p-8">
-            <div className="flex items-center justify-between mb-8">
+          <div className="p-5 sm:p-8">
+            <div className="flex items-center justify-between mb-6 sm:mb-8">
               <div>
-                <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center">
-                  <svg className="w-6 h-6 mr-2 text-[#c1552c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-                  Security & Data Backup
+                <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] flex items-center justify-center shrink-0">
+                    <Shield className="w-5 h-5" />
+                  </span>
+                  <span>{t("Security & Data Backup")}</span>
                 </h2>
-                <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Manage data protection, local backups, and system security.</p>
+                <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">
+                  {t("Manage data protection, local backups, and system security.")}
+                </p>
               </div>
             </div>
 
-            <div className="space-y-6">
-              
+            <div className="space-y-5">
               {/* Data Backup */}
-              <div className="border border-gray-200 dark:border-[#3a3d45] bg-white dark:bg-[#1e222d] rounded-xl p-6">
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex items-center">
-                    <div className="p-2 bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 rounded-lg mr-4">
-                      <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <div className="border border-gray-200 dark:border-[#2c3242] bg-gray-50/40 dark:bg-[#171a22]/60 rounded-xl p-5 sm:p-6">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+                  <div className="flex items-start gap-4 min-w-0">
+                    <div className="w-10 h-10 bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-xl flex items-center justify-center shrink-0">
+                      <HardDriveDownload className="w-5 h-5" />
                     </div>
-                    <div>
-                      <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">Local Database Backup (Pendrive)</h3>
-                      <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Your data is stored securely on your local device. Please keep the provided USB Pendrive attached to automatically sync and replace your data backup securely.</p>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">
+                        {t("Local Database Backup (Pendrive)")}
+                      </h3>
+                      <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1 leading-relaxed">
+                        {t("Your data is stored locally on this device. Download a backup file to save on your USB Pendrive, or restore from a saved .db backup.")}
+                      </p>
                     </div>
                   </div>
-                  <div className="flex gap-3">
-                    <button 
-                      onClick={() => {
-                        const ip = window.serverIpAddress || localStorage.getItem("serverIpAddress") || "localhost";
-                        window.open(`http://${ip}:49215/api/backup/download`, "_blank");
-                      }}
-                      className="bg-blue-50 hover:bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 dark:text-blue-400 font-medium rounded-lg px-4 py-2 text-sm transition-colors border border-blue-200 dark:border-blue-800"
+
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadBackup}
+                      disabled={backingUp}
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#c1552c] hover:bg-[#a64724] text-white font-semibold rounded-lg px-4 py-2.5 text-sm transition-colors shadow-sm shadow-[#c1552c]/20 disabled:opacity-60 cursor-pointer"
                     >
-                      Sync to Pendrive
+                      <HardDriveDownload className="w-4 h-4 shrink-0" />
+                      <span>{backingUp ? t("Exporting...") : t("Sync to Pendrive")}</span>
                     </button>
-                    <input 
-                      type="file" 
+
+                    <input
+                      ref={fileInputRef}
+                      type="file"
                       id="db-upload"
-                      className="hidden" 
+                      className="hidden"
                       accept=".db,.sqlite,application/octet-stream"
-                      onChange={async (e) => {
-                        if (!e.target.files || e.target.files.length === 0) return;
-                        const file = e.target.files[0];
-                        const formData = new FormData();
-                        formData.append("dbfile", file);
-                        try {
-                          const res = await fetchApi("/backup/restore", {
-                            method: "POST",
-                            body: formData
-                          });
-                          const data = await res.json();
-                          if (data.success) {
-                            if (window.ipc) {
-                              window.ipc.send('restart-app');
-                            } else {
-                              alert("Database restored successfully! Please close and reopen the app.");
-                            }
-                          } else {
-                            alert("Failed to restore: " + data.message);
-                          }
-                        } catch (err) {
-                          console.error(err);
-                          alert("Error restoring database.");
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          setPendingRestoreFile(file);
                         }
-                      }} 
+                        e.target.value = "";
+                      }}
                     />
-                    <button 
-                      onClick={() => document.getElementById('db-upload').click()}
-                      className="bg-red-50 hover:bg-red-100 text-red-600 dark:bg-red-900/30 dark:hover:bg-red-900/50 dark:text-red-400 font-medium rounded-lg px-4 py-2 text-sm transition-colors border border-red-200 dark:border-red-800"
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={restoring}
+                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-300 font-semibold rounded-lg px-4 py-2.5 text-sm transition-colors border border-rose-200 dark:border-rose-800/60 disabled:opacity-60 cursor-pointer"
                     >
-                      Restore from Pendrive
+                      <Upload className="w-4 h-4 shrink-0" />
+                      <span>{restoring ? t("Restoring...") : t("Restore from Pendrive")}</span>
                     </button>
                   </div>
                 </div>
-                
+              </div>
+
+              {/* WhatsApp Setup Lock Status */}
+              <div className="border border-gray-200 dark:border-[#2c3242] bg-gray-50/40 dark:bg-[#171a22]/60 rounded-xl p-5 sm:p-6">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div className="flex items-start gap-4">
+                    <div className="w-10 h-10 bg-amber-500/10 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl flex items-center justify-center shrink-0">
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">
+                        {t("WhatsApp Setup Password Lock")}
+                      </h3>
+                      <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">
+                        {t("Protects WhatsApp API credentials, Switch Off Mode, monthly budgets, and templates from unauthorized edits.")}
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap self-start sm:self-center shrink-0 border ${
+                      waLockEnabled
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
+                        : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        waLockEnabled ? "bg-emerald-500" : "bg-amber-500"
+                      }`}
+                    />
+                    {waLockEnabled === null
+                      ? t("Checking...")
+                      : waLockEnabled
+                      ? t("Password Protected")
+                      : t("Setup Required in WhatsApp Tab")}
+                  </span>
+                </div>
               </div>
 
               {/* Data Privacy & Compliance */}
-              <div className="border border-gray-200 dark:border-[#3a3d45] bg-white dark:bg-[#1e222d] rounded-xl p-6">
-                <div className="flex items-center mb-4">
-                  <div className="p-2 bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 rounded-lg mr-4">
-                    <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><path d="M9 12l2 2 4-4"></path></svg>
+              <div className="border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#1e222d] rounded-xl p-5 sm:p-6">
+                <div className="flex items-start gap-4 mb-4">
+                  <div className="w-10 h-10 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-xl flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
                   </div>
                   <div>
                     <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">Data Privacy & Security</h3>
                     <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1">Information on how your student records are protected.</p>
                   </div>
                 </div>
-                <div className="mt-4 pt-4 border-t border-gray-100 dark:border-[#3a3d45]">
+                <div className="mt-4 pt-4 border-t border-gray-100 dark:border-[#2c3242]">
                   <ul className="space-y-3 text-sm text-gray-600 dark:text-[#cfd3da]">
-                    <li className="flex items-start">
-                      <span className="text-green-500 mr-2">✓</span>
-                      <span><strong>Local-First Storage:</strong> All student and instructor data remains exclusively on this device. No central cloud servers store your school's private CRM data.</span>
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                      <span><strong className="text-gray-900 dark:text-[#f2e9de]">Local-First Storage:</strong> All student and instructor data remains exclusively on this device. No central cloud servers store your school's private CRM data.</span>
                     </li>
-                    <li className="flex items-start">
-                      <span className="text-green-500 mr-2">✓</span>
-                      <span><strong>WhatsApp Meta Encryption:</strong> Messages sent through the official Meta API are processed securely by WhatsApp infrastructure.</span>
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                      <span><strong className="text-gray-900 dark:text-[#f2e9de]">WhatsApp Meta Encryption:</strong> Messages sent through the official Meta API are processed securely by WhatsApp infrastructure.</span>
                     </li>
-                    <li className="flex items-start">
-                      <span className="text-green-500 mr-2">✓</span>
-                      <span><strong>Access Control:</strong> Administrative settings and API tokens are hidden and sandboxed to prevent unauthorized access.</span>
+                    <li className="flex items-start gap-2.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                      <span><strong className="text-gray-900 dark:text-[#f2e9de]">Access Control:</strong> Administrative settings and API tokens are protected with a password lock to prevent unauthorized changes.</span>
                     </li>
                   </ul>
                 </div>
               </div>
-
             </div>
           </div>
         )}
+
+        {/* Restore Confirmation Dialog */}
+        <AlertDialog
+          open={Boolean(pendingRestoreFile)}
+          onOpenChange={(open) => {
+            if (!open && !restoring) setPendingRestoreFile(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("Restore Database Backup?")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("Restoring")} <strong className="text-foreground">{pendingRestoreFile?.name}</strong> {t("will replace all current students, instructors, schedules, and settings on this device and restart the application. Make sure you have exported a backup first.")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={restoring}>{t("Cancel")}</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleConfirmRestore}
+                disabled={restoring}
+                className="bg-[#c1552c] hover:bg-[#a64724] text-white"
+              >
+                {restoring ? t("Restoring...") : t("Restore & Restart")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         {/* Fallback for other sections */}
         {activeSection !== 'school' && activeSection !== 'notifications' && activeSection !== 'billing' && activeSection !== 'security' && (

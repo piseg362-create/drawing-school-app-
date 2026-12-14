@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Table,
@@ -24,6 +24,12 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { fetchApi } from "@/lib/api";
+import { ACTIVE_POLL_MS, getMessagePollingPlan } from "@/lib/messagePolling";
+import {
+  extractRecipientName,
+  formatAutomationType,
+  extractDisplayParameters,
+} from "@/lib/messageDisplay";
 import {
   CheckCircle2,
   XCircle,
@@ -50,19 +56,6 @@ const LANGUAGE_NAMES = {
   en: "English (en)",
 };
 
-const VARIABLE_LABELS = {
-  name: "Student Name",
-  schoolName: "School Name",
-  totalFees: "Total Fees (₹)",
-  paidFees: "Paid Fees (₹)",
-  dueFees: "Due Fees (₹)",
-  fees: "Total Fees (₹)",
-  dueDate: "Due Date",
-  courseName: "Course / Package",
-  joiningDate: "Joining Date",
-  date: "Date",
-};
-
 export function MessagesTab() {
   const { t } = useTranslation();
   const [messages, setMessages] = useState([]);
@@ -78,43 +71,123 @@ export function MessagesTab() {
   const [showRawPayload, setShowRawPayload] = useState(false);
   const [retryingId, setRetryingId] = useState(null);
   const [retryResult, setRetryResult] = useState({ status: null, message: null });
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  useEffect(() => {
-    fetchMessages();
-    fetchQueueStatus();
+  const pollTimerRef = useRef(null);
+  const wasActiveRef = useRef(false);
+  const isUnmountedRef = useRef(false);
 
-    // Poll for queue status and refresh messages every 3 seconds
-    const interval = setInterval(() => {
-      fetchQueueStatus();
-      fetchMessages(true); // pass true to avoid resetting loading spinner to true
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  const fetchQueueStatus = async () => {
+  const fetchQueueStatus = useCallback(async () => {
     try {
       const res = await fetchApi("/messages/status");
       const data = await res.json();
-      if (data.status) {
+      if (data.status && !isUnmountedRef.current) {
         setQueueStatus(data.data);
+        return data.data;
       }
     } catch (error) {
       console.error("Failed to fetch queue status:", error);
     }
-  };
+    return null;
+  }, []);
 
-  const fetchMessages = async (quiet = false) => {
+  const fetchMessages = useCallback(async (quiet = false) => {
     try {
       const res = await fetchApi("/messages");
       const data = await res.json();
-      if (data.status) {
+      if (data.status && !isUnmountedRef.current) {
         setMessages(data.data || []);
       }
     } catch (error) {
       console.error("Failed to fetch messages:", error);
     } finally {
-      if (!quiet) setLoading(false);
+      if (!quiet && !isUnmountedRef.current) setLoading(false);
+    }
+  }, []);
+
+  const scheduleNextPoll = useCallback(
+    (delayMs, runPoll) => {
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      if (delayMs != null && !isUnmountedRef.current) {
+        pollTimerRef.current = setTimeout(runPoll, delayMs);
+      }
+    },
+    []
+  );
+
+  const runAdaptivePoll = useCallback(
+    async ({ skipInitialMessagesFetch = true } = {}) => {
+      if (isUnmountedRef.current) return;
+
+      const isHidden =
+        typeof document !== "undefined" && document.visibilityState === "hidden";
+      if (isHidden) {
+        scheduleNextPoll(null, runAdaptivePoll);
+        return;
+      }
+
+      let statusData = null;
+      if (!skipInitialMessagesFetch) {
+        [statusData] = await Promise.all([fetchQueueStatus(), fetchMessages(false)]);
+      } else {
+        statusData = await fetchQueueStatus();
+      }
+      if (isUnmountedRef.current) return;
+
+      const plan = getMessagePollingPlan({
+        isProcessing: statusData?.isProcessing,
+        pendingCount: statusData?.pendingCount,
+        wasActive: wasActiveRef.current,
+        isHidden: false,
+      });
+
+      wasActiveRef.current = plan.isActive;
+
+      if (skipInitialMessagesFetch && plan.shouldFetchMessages) {
+        await fetchMessages(true);
+      }
+
+      scheduleNextPoll(plan.nextDelayMs, () =>
+        runAdaptivePoll({ skipInitialMessagesFetch: true })
+      );
+    },
+    [fetchMessages, fetchQueueStatus, scheduleNextPoll]
+  );
+
+  useEffect(() => {
+    isUnmountedRef.current = false;
+    runAdaptivePoll({ skipInitialMessagesFetch: false });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        runAdaptivePoll({ skipInitialMessagesFetch: true });
+      } else if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      isUnmountedRef.current = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [runAdaptivePoll]);
+
+  const handleManualRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await Promise.all([fetchQueueStatus(), fetchMessages(true)]);
+    } finally {
+      if (!isUnmountedRef.current) setIsRefreshing(false);
     }
   };
 
@@ -214,6 +287,10 @@ export function MessagesTab() {
             : null
         );
         fetchMessages(true);
+        wasActiveRef.current = true;
+        scheduleNextPoll(ACTIVE_POLL_MS, () =>
+          runAdaptivePoll({ skipInitialMessagesFetch: true })
+        );
       } else {
         setRetryResult({ status: "error", message: data.message || "Retry failed" });
       }
@@ -238,13 +315,33 @@ export function MessagesTab() {
     }
   };
 
-  // Filter messages based on search query and status filter
-  const filteredMessages = messages.filter((msg) => {
-    const searchLower = searchQuery.toLowerCase();
-    const studentName = msg.variables?.name?.toLowerCase() || "";
-    const phone = msg.recipient?.toLowerCase() || "";
+  // Compute status summary counts
+  const statusCounts = messages.reduce(
+    (acc, msg) => {
+      const s = getStatusFormat(msg.status);
+      acc.total += 1;
+      if (s === "Sent") acc.sent += 1;
+      else if (s === "Failed") acc.failed += 1;
+      else acc.pending += 1;
+      return acc;
+    },
+    { total: 0, sent: 0, pending: 0, failed: 0 }
+  );
 
-    const matchesSearch = !searchQuery || studentName.includes(searchLower) || phone.includes(searchLower);
+  // Filter messages based on search query, recipient name, automation type, and status filter
+  const filteredMessages = messages.filter((msg) => {
+    const searchLower = searchQuery.trim().toLowerCase();
+    const studentName = extractRecipientName(msg).toLowerCase();
+    const phone = (msg.recipient || "").toLowerCase();
+    const automationLabel = formatAutomationType(msg.template?.name).toLowerCase();
+    const rawTemplate = (msg.template?.name || "").toLowerCase();
+
+    const matchesSearch =
+      !searchLower ||
+      studentName.includes(searchLower) ||
+      phone.includes(searchLower) ||
+      automationLabel.includes(searchLower) ||
+      rawTemplate.includes(searchLower);
 
     const formattedStatus = getStatusFormat(msg.status);
     const matchesStatus = statusFilter === "All Status" || formattedStatus === statusFilter;
@@ -254,6 +351,40 @@ export function MessagesTab() {
 
   return (
     <div className="space-y-6">
+      {/* Status Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: t("Total Messages"), value: statusCounts.total, filter: "All Status", accent: "text-gray-900 dark:text-[#f2e9de]" },
+          { label: t("Sent"), value: statusCounts.sent, filter: "Sent", accent: "text-emerald-600 dark:text-emerald-400" },
+          { label: t("Pending"), value: statusCounts.pending, filter: "Pending", accent: "text-amber-600 dark:text-amber-400" },
+          { label: t("Failed"), value: statusCounts.failed, filter: "Failed", accent: "text-rose-600 dark:text-rose-400" },
+        ].map((card) => {
+          const isSelected = statusFilter === card.filter && card.filter !== "All Status";
+          return (
+            <button
+              key={card.label}
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) =>
+                  prev === card.filter ? "All Status" : card.filter
+                )
+              }
+              className={`text-left bg-white dark:bg-[#1e222d] p-4 rounded-xl border transition-all shadow-sm cursor-pointer ${
+                isSelected
+                  ? "border-[#c1552c] ring-1 ring-[#c1552c]"
+                  : "border-gray-200 dark:border-[#2c3242] hover:border-[#c1552c]/50"
+              }`}
+            >
+              <div className="text-xs font-medium text-gray-500 dark:text-[#8a8d96]">
+                {card.label}
+              </div>
+              <div className={`text-2xl font-bold mt-1 ${card.accent}`}>
+                {card.value}
+              </div>
+            </button>
+          );
+        })}
+      </div>
       {/* Processing Warning Banner */}
       {queueStatus.isProcessing && (
         <div className="bg-yellow-50 dark:bg-yellow-900/20 border-l-4 border-yellow-400 p-4 rounded-r-lg shadow-sm">
@@ -300,6 +431,15 @@ export function MessagesTab() {
 
         <div className="flex space-x-3">
           <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={isRefreshing}
+            className="bg-white dark:bg-[#2c3242] border border-gray-200 dark:border-[#3a3d45] text-gray-700 dark:text-[#cfd3da] hover:bg-gray-50 dark:hover:bg-[#3a3d45] font-medium rounded-lg px-4 py-2 transition-colors duration-200 flex items-center shadow-sm text-sm disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? "animate-spin" : ""}`} />
+            {t("Refresh")}
+          </button>
+          <button
             onClick={exportLogs}
             className="bg-white dark:bg-[#2c3242] border border-gray-200 dark:border-[#3a3d45] text-gray-700 dark:text-[#cfd3da] hover:bg-gray-50 dark:hover:bg-[#3a3d45] font-medium rounded-lg px-4 py-2 transition-colors duration-200 flex items-center shadow-sm text-sm"
           >
@@ -314,7 +454,7 @@ export function MessagesTab() {
         <Table>
           <TableHeader>
             <TableRow className="bg-gray-50/50 dark:bg-[#171a22]/50 hover:bg-gray-50/50 dark:hover:bg-[#171a22]/50">
-              <TableHead className="w-24">{t("Message ID")}</TableHead>
+              <TableHead className="w-28 whitespace-nowrap">{t("Message ID")}</TableHead>
               <TableHead>{t("Recipient")}</TableHead>
               <TableHead>{t("Automation Type")}</TableHead>
               <TableHead>{t("Status")}</TableHead>
@@ -334,25 +474,27 @@ export function MessagesTab() {
             ) : (
               filteredMessages.map((msg, i) => {
                 const formattedStatus = getStatusFormat(msg.status);
+                const recipientName = extractRecipientName(msg);
+                const automationLabel = formatAutomationType(msg.template?.name);
                 return (
                   <TableRow
                     key={msg.id || i}
                     onClick={() => handleViewMessage(msg)}
                     className="group cursor-pointer hover:bg-gray-50/70 dark:hover:bg-[#252a38] transition-colors"
                   >
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap">
                       <span className="text-xs font-mono text-gray-500 dark:text-[#8a8d96]">{msg.id.substring(0, 8)}</span>
                     </TableCell>
                     <TableCell>
                       <div>
-                        <div className="font-semibold text-gray-900 dark:text-[#f2e9de]">{msg.variables?.name || "Unknown"}</div>
-                        <div className="text-xs text-gray-500 dark:text-[#8a8d96]">+{msg.recipient}</div>
+                        <div className="font-semibold text-gray-900 dark:text-[#f2e9de]">{recipientName}</div>
+                        <div className="text-xs text-gray-500 dark:text-[#8a8d96] font-mono">+{msg.recipient}</div>
                       </div>
                     </TableCell>
                     <TableCell>
-                      <div className="text-sm font-medium text-gray-700 dark:text-[#cfd3da]">
-                        {msg.template?.name || "Manual Message"}
-                      </div>
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-gray-100 dark:bg-[#171a22] text-gray-700 dark:text-[#cfd3da] border border-gray-200/80 dark:border-[#2c3242] whitespace-nowrap">
+                        {automationLabel}
+                      </span>
                     </TableCell>
                     <TableCell>
                       <span
@@ -386,16 +528,34 @@ export function MessagesTab() {
                       <div className="text-sm text-gray-500 dark:text-[#8a8d96]">{formatTime(msg.createdAt)}</div>
                     </TableCell>
                     <TableCell className="text-right">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleViewMessage(msg);
-                        }}
-                        className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#c1552c]/10 text-[#c1552c] hover:bg-[#c1552c] hover:text-white transition-all shadow-xs"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>View</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {formattedStatus === "Failed" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRetryMessage(msg.id);
+                            }}
+                            disabled={retryingId === msg.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white border border-rose-200 dark:border-rose-800/60 transition-all disabled:opacity-50 cursor-pointer"
+                            title={t("Retry sending now")}
+                          >
+                            <RefreshCw className={`w-3 h-3 ${retryingId === msg.id ? "animate-spin" : ""}`} />
+                            <span>{retryingId === msg.id ? t("Retrying") : t("Retry")}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleViewMessage(msg);
+                          }}
+                          className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#c1552c]/10 text-[#c1552c] hover:bg-[#c1552c] hover:text-white transition-all shadow-xs cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{t("View")}</span>
+                        </button>
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -468,7 +628,7 @@ export function MessagesTab() {
                         <div>
                           <span className="text-gray-500 dark:text-gray-400">Meta Message ID (wamid):</span>
                           <div className="flex items-center space-x-1.5 mt-0.5">
-                            <code className="font-mono text-gray-800 dark:text-gray-200 bg-white/70 dark:bg-black/30 px-1.5 py-0.5 rounded truncate max-w-[200px]" title={selectedMessage.messageId}>
+                            <code className="font-mono text-gray-800 dark:text-gray-200 bg-white/70 dark:bg-[#171a22] px-1.5 py-0.5 rounded truncate max-w-[200px]" title={selectedMessage.messageId}>
                               {selectedMessage.messageId || "N/A"}
                             </code>
                             {selectedMessage.messageId && (
@@ -526,7 +686,7 @@ export function MessagesTab() {
                           )}
                         </div>
 
-                        <div className="text-xs font-mono text-red-900 dark:text-red-200 break-words whitespace-pre-wrap bg-red-50/50 dark:bg-black/30 p-2.5 rounded border border-red-100 dark:border-red-950">
+                        <div className="text-xs font-mono text-red-900 dark:text-red-200 break-words whitespace-pre-wrap bg-red-50/50 dark:bg-[#171a22] p-2.5 rounded border border-red-100 dark:border-red-950">
                           {metaError?.message || selectedMessage.lastError || "Unknown Meta API Error"}
                         </div>
 
@@ -601,7 +761,7 @@ export function MessagesTab() {
                       </div>
                       <div className="space-y-1">
                         <div className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
-                          {selectedMessage.variables?.name || "Unknown Student"}
+                          {extractRecipientName(selectedMessage)}
                         </div>
                         <div className="text-xs text-gray-600 dark:text-gray-400 font-mono flex items-center space-x-1">
                           <Phone className="w-3 h-3" />
@@ -617,7 +777,7 @@ export function MessagesTab() {
                       </div>
                       <div className="space-y-1">
                         <div className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de] flex items-center space-x-2">
-                          <span>{selectedMessage.template?.name || "Manual Message"}</span>
+                          <span>{formatAutomationType(selectedMessage.template?.name)}</span>
                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-gray-200 dark:bg-[#2c3242] font-normal text-gray-700 dark:text-gray-300">
                             {selectedMessage.template?.category || "UTILITY"}
                           </span>
@@ -649,20 +809,36 @@ export function MessagesTab() {
                         {JSON.stringify(selectedMessage.variables || {}, null, 2)}
                       </pre>
                     ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        {selectedMessage.variables && typeof selectedMessage.variables === "object" ? (
-                          Object.entries(selectedMessage.variables)
-                            .filter(([key]) => key !== "components")
-                            .map(([key, val]) => (
-                              <div key={key} className="bg-white dark:bg-[#1e222d] p-2.5 rounded-lg border border-gray-200 dark:border-[#2c3242] flex justify-between items-center">
-                                <span className="text-gray-500 dark:text-[#8a8d96]">{VARIABLE_LABELS[key] || key}:</span>
-                                <span className="font-semibold text-gray-900 dark:text-[#f2e9de] font-mono truncate max-w-[150px]">{String(val)}</span>
+                      (() => {
+                        const displayParams = extractDisplayParameters(selectedMessage);
+                        if (displayParams.length === 0) {
+                          return (
+                            <div className="text-gray-500 dark:text-gray-400 py-2 text-xs">
+                              No variables attached.
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            {displayParams.map((param, idx) => (
+                              <div
+                                key={`${param.label}-${idx}`}
+                                className="bg-white dark:bg-[#1e222d] p-2.5 rounded-lg border border-gray-200 dark:border-[#2c3242] flex justify-between items-center gap-2"
+                              >
+                                <span className="text-gray-500 dark:text-[#8a8d96] shrink-0">
+                                  {param.label}:
+                                </span>
+                                <span
+                                  className="font-semibold text-gray-900 dark:text-[#f2e9de] font-mono truncate max-w-[160px]"
+                                  title={param.value}
+                                >
+                                  {param.value}
+                                </span>
                               </div>
-                            ))
-                        ) : (
-                          <div className="text-gray-500 dark:text-gray-400 py-2">No variables attached.</div>
-                        )}
-                      </div>
+                            ))}
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
 

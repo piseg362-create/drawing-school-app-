@@ -1,6 +1,6 @@
 import prisma from "../../config/database.js";
 import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
-import { queueStatus } from "../../../worker/messageWorker.js";
+import { queueStatus, wakeMessageWorker } from "../../../worker/messageWorker.js";
 
 export const getMessages = async (req, res) => {
   try {
@@ -13,10 +13,29 @@ export const getMessages = async (req, res) => {
       },
       take: 100, // Limit to recent 100 for performance
     });
-    
+
+    const students = await prisma.student.findMany({
+      select: { name: true, mobile: true },
+    });
+    const nameByMobile = new Map();
+    for (const s of students) {
+      const digits = String(s.mobile || "").replace(/\D/g, "");
+      if (!digits) continue;
+      nameByMobile.set(digits, s.name);
+      if (digits.length === 10) nameByMobile.set(`91${digits}`, s.name);
+      if (digits.length > 10) nameByMobile.set(digits.slice(-10), s.name);
+    }
+
+    const enrichedMessages = messages.map((msg) => {
+      const digits = String(msg.recipient || "").replace(/\D/g, "");
+      const studentName =
+        nameByMobile.get(digits) || nameByMobile.get(digits.slice(-10)) || null;
+      return studentName ? { ...msg, studentName } : msg;
+    });
+
     return res.status(200).json({
       status: true,
-      data: messages,
+      data: enrichedMessages,
     });
   } catch (error) {
     console.error("Error fetching messages:", error);
@@ -135,6 +154,8 @@ export const enqueueMessage = async (req, res) => {
       }
     });
 
+    wakeMessageWorker();
+
     return res.status(201).json({ status: true, message: "Message queued successfully", data: newMessage });
   } catch (error) {
     console.error("Error queuing message:", error);
@@ -171,6 +192,8 @@ export const retryMessage = async (req, res) => {
         template: true,
       },
     });
+
+    wakeMessageWorker();
 
     return res.status(200).json({
       status: true,

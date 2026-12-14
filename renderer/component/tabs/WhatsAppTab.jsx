@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRouter } from "next/navigation";
-import { MessageCircle, ExternalLink, ShieldCheck, RefreshCw, Globe, Check, Layers, Eye, Smartphone, Sparkles, Link2, CheckCircle2, AlertCircle, Sliders, Power, PowerOff, IndianRupee, Wallet } from "lucide-react";
+import { MessageCircle, ExternalLink, ShieldCheck, RefreshCw, Globe, Check, Layers, Eye, EyeOff, Smartphone, Sparkles, Link2, CheckCircle2, AlertCircle, Sliders, Power, PowerOff, IndianRupee, Wallet, Lock, Unlock, KeyRound, X } from "lucide-react";
 import { CarLoader } from "../../../component/loader/CarLoader";
-import { fetchApi, WHATSAPP_VERIFY_SETUP_API, getSystemId } from "../../lib/api";
+import { fetchApi, WHATSAPP_VERIFY_SETUP_API, getSystemId, clearAuthTokens, setWhatsAppUnlockToken, clearWhatsAppUnlockToken } from "../../lib/api";
 
 export function WhatsAppTab() {
   const { t } = useTranslation();
@@ -40,6 +40,280 @@ export function WhatsAppTab() {
   const [switchOffMode, setSwitchOffMode] = useState(false);
   const [switchOffLoading, setSwitchOffLoading] = useState(false);
   const [switchOffError, setSwitchOffError] = useState(null);
+
+  // WhatsApp Setup Password Lock State
+  const [hasLock, setHasLock] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState(true);
+  const [lockLoading, setLockLoading] = useState(true);
+  const [unlockPassword, setUnlockPassword] = useState("");
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
+  const [unlockSubmitting, setUnlockSubmitting] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+
+  // Reset Lock Password (via Account Login Verification)
+  const [showResetView, setShowResetView] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [resetConfirmPassword, setResetConfirmPassword] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [isDemoAccount, setIsDemoAccount] = useState(false);
+
+  // Set / Change / Remove Lock Modal
+  const [showLockModal, setShowLockModal] = useState(false);
+  const [currentLockPassword, setCurrentLockPassword] = useState("");
+  const [newLockPassword, setNewLockPassword] = useState("");
+  const [confirmLockPassword, setConfirmLockPassword] = useState("");
+  const [lockModalError, setLockModalError] = useState("");
+  const [lockModalSuccess, setLockModalSuccess] = useState("");
+  const [lockModalSaving, setLockModalSaving] = useState(false);
+
+  const handleLockedResponse = (res, data) => {
+    if (res?.status === 403 && data?.locked) {
+      clearWhatsAppUnlockToken();
+      setHasLock(true);
+      setIsUnlocked(false);
+      setUnlockError(data.message || "WhatsApp Setup is locked. Enter the password to make changes.");
+      return true;
+    }
+    return false;
+  };
+
+  const fetchLockStatus = async () => {
+    try {
+      const res = await fetchApi("/whatsapp/lock-status");
+      const data = await res.json();
+      if (data.status && data.data) {
+        const lockEnabled = Boolean(data.data.hasLock);
+        const unlockedNow = !lockEnabled || Boolean(data.data.unlocked);
+        setHasLock(lockEnabled);
+        setIsUnlocked(unlockedNow);
+        if (!unlockedNow) {
+          clearWhatsAppUnlockToken();
+        }
+        return { hasLock: lockEnabled, unlocked: unlockedNow };
+      }
+    } catch (err) {
+      console.error("Failed to fetch WhatsApp lock status:", err);
+    } finally {
+      setLockLoading(false);
+    }
+    return { hasLock: false, unlocked: true };
+  };
+
+  const handleUnlockSubmit = async (e) => {
+    e.preventDefault();
+    setUnlockError("");
+    if (!unlockPassword) {
+      setUnlockError("Please enter the WhatsApp Setup password.");
+      return;
+    }
+    setUnlockSubmitting(true);
+    try {
+      const res = await fetchApi("/whatsapp/lock/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: unlockPassword }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status && data.data?.unlocked) {
+        if (data.data.unlockToken) {
+          setWhatsAppUnlockToken(data.data.unlockToken);
+        }
+        setIsUnlocked(true);
+        setUnlockPassword("");
+        setUnlockError("");
+        fetchSettings(true);
+      } else {
+        setIsUnlocked(false);
+        setUnlockError(data.message || "Incorrect password. Access denied.");
+      }
+    } catch (err) {
+      setUnlockError("Could not verify password. Please try again.");
+    } finally {
+      setUnlockSubmitting(false);
+    }
+  };
+
+  const openResetView = () => {
+    setResetError("");
+    setAccountPassword("");
+    setResetNewPassword("");
+    setResetConfirmPassword("");
+    try {
+      const userStr = localStorage.getItem("user");
+      const userObj = userStr ? JSON.parse(userStr) : {};
+      const demo =
+        getSystemId() === "demo-school-tenant" ||
+        localStorage.getItem("isDemoMode") === "true";
+      setIsDemoAccount(demo);
+      setResetIdentifier(
+        userObj?.email || userObj?.mobileNumber || userObj?.businessName || ""
+      );
+    } catch {
+      setResetIdentifier("");
+    }
+    setShowResetView(true);
+  };
+
+  const handleResetLockSubmit = async (e) => {
+    e.preventDefault();
+    setResetError("");
+
+    if (!isDemoAccount && (!resetIdentifier.trim() || !accountPassword)) {
+      setResetError("Enter your school account identifier and login password.");
+      return;
+    }
+    if (resetNewPassword.trim().length < 4) {
+      setResetError("New WhatsApp password must be at least 4 characters.");
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetError("New password and confirmation do not match.");
+      return;
+    }
+
+    setResetSubmitting(true);
+    try {
+      const res = await fetchApi("/whatsapp/lock/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier: resetIdentifier.trim(),
+          accountPassword,
+          newPassword: resetNewPassword,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status && data.data?.unlocked) {
+        if (data.data.unlockToken) {
+          setWhatsAppUnlockToken(data.data.unlockToken);
+        }
+        setHasLock(true);
+        setIsUnlocked(true);
+        setShowResetView(false);
+        setAccountPassword("");
+        setResetNewPassword("");
+        setResetConfirmPassword("");
+        setUnlockError("");
+        fetchSettings(true);
+      } else {
+        setResetError(data.message || "Could not verify account password.");
+      }
+    } catch {
+      setResetError("Network error while resetting WhatsApp Setup password.");
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+
+  const handleLockNow = async () => {
+    try {
+      await fetchApi("/whatsapp/lock/lock", { method: "POST" });
+    } catch {
+      // Clear local session regardless
+    }
+    clearWhatsAppUnlockToken();
+    setIsUnlocked(false);
+    setUnlockPassword("");
+    setUnlockError("");
+  };
+
+  const openLockModal = () => {
+    setCurrentLockPassword("");
+    setNewLockPassword("");
+    setConfirmLockPassword("");
+    setLockModalError("");
+    setLockModalSuccess("");
+    setShowLockModal(true);
+  };
+
+  const handleSaveLockPassword = async (e) => {
+    e.preventDefault();
+    setLockModalError("");
+    setLockModalSuccess("");
+
+    if (hasLock && !currentLockPassword) {
+      setLockModalError("Please enter your current lock password.");
+      return;
+    }
+    if (newLockPassword.trim().length < 4) {
+      setLockModalError("New password must be at least 4 characters.");
+      return;
+    }
+    if (newLockPassword !== confirmLockPassword) {
+      setLockModalError("New password and confirmation do not match.");
+      return;
+    }
+
+    setLockModalSaving(true);
+    try {
+      const res = await fetchApi("/whatsapp/lock/set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: currentLockPassword,
+          newPassword: newLockPassword,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status) {
+        if (data.data?.unlockToken) {
+          setWhatsAppUnlockToken(data.data.unlockToken);
+        }
+        setHasLock(true);
+        setIsUnlocked(true);
+        setCurrentLockPassword("");
+        setNewLockPassword("");
+        setConfirmLockPassword("");
+        setLockModalSuccess(data.message || "Lock password saved.");
+        fetchSettings(true);
+        setTimeout(() => setShowLockModal(false), 900);
+      } else {
+        setLockModalError(data.message || "Failed to save lock password.");
+      }
+    } catch (err) {
+      setLockModalError("Network error while saving lock password.");
+    } finally {
+      setLockModalSaving(false);
+    }
+  };
+
+  const handleRemoveLock = async () => {
+    setLockModalError("");
+    setLockModalSuccess("");
+    if (!currentLockPassword) {
+      setLockModalError("Enter your current lock password to remove the lock.");
+      return;
+    }
+
+    setLockModalSaving(true);
+    try {
+      const res = await fetchApi("/whatsapp/lock/set", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: currentLockPassword,
+          removeLock: true,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status) {
+        clearWhatsAppUnlockToken();
+        setHasLock(false);
+        setIsUnlocked(true);
+        setLockModalSuccess(data.message || "Lock removed.");
+        setTimeout(() => setShowLockModal(false), 900);
+      } else {
+        setLockModalError(data.message || "Failed to remove lock.");
+      }
+    } catch (err) {
+      setLockModalError("Network error while removing lock.");
+    } finally {
+      setLockModalSaving(false);
+    }
+  };
 
   const autoSyncToken = async () => {
     try {
@@ -130,11 +404,15 @@ export function WhatsAppTab() {
     setDefaultLanguage(newLang);
     setLangUpdating(true);
     try {
-      await fetchApi("/whatsapp/settings", {
+      const res = await fetchApi("/whatsapp/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ defaultLanguage: newLang })
       });
+      if (res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        handleLockedResponse(res, data);
+      }
     } catch (err) {
       console.error("Failed to update default language:", err);
     } finally {
@@ -155,6 +433,10 @@ export function WhatsAppTab() {
         body: JSON.stringify({ safeMode: nextVal })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data?.locked) {
+        handleLockedResponse(res, data);
+        return;
+      }
       if (!res.ok || !data.status) {
         setSafeMode(prev);
       } else {
@@ -178,6 +460,11 @@ export function WhatsAppTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ monthlyBudget: val })
       });
+      if (res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        handleLockedResponse(res, data);
+        return;
+      }
       if (res.ok) {
         setMonthlyBudget(val);
         setCustomBudgetInput("");
@@ -200,6 +487,11 @@ export function WhatsAppTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ utilityRate: val })
       });
+      if (res.status === 403) {
+        const data = await res.json().catch(() => ({}));
+        handleLockedResponse(res, data);
+        return;
+      }
       if (res.ok) {
         setUtilityRate(val);
         fetchSettings();
@@ -225,6 +517,10 @@ export function WhatsAppTab() {
         body: JSON.stringify({ switchOffMode: nextVal })
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 403 && data?.locked) {
+        handleLockedResponse(res, data);
+        return;
+      }
       if (!res.ok || !data.status) {
         console.error("[toggleSwitchOffMode] Failed:", data?.message || res.status);
         setSwitchOffMode(prev);
@@ -253,14 +549,20 @@ export function WhatsAppTab() {
       if (userStr) {
         userObj = JSON.parse(userStr);
       }
-      token = userObj?.accessToken || (typeof window !== "undefined" && localStorage.getItem("token")) || "";
+      token =
+        userObj?.accessToken ||
+        (typeof window !== "undefined" &&
+          (localStorage.getItem("accessToken") || localStorage.getItem("token"))) ||
+        "";
       
       const started = localStorage.getItem("whatsappSetupStarted");
       if (started === "true") {
         setHasStartedSetup(true);
       }
-      // Check if WhatsApp is already configured for this school
-      fetchSettings();
+      // Check lock status before settings/auto-sync; require password setup first if none is set
+      fetchLockStatus().then((lockState) => {
+        fetchSettings(!lockState.hasLock || !lockState.unlocked);
+      });
     } catch (e) {
       console.error("Failed to parse user from local storage");
     }
@@ -272,7 +574,7 @@ export function WhatsAppTab() {
       localStorage.removeItem("isDemoMode");
       localStorage.removeItem("demoStartDate");
       localStorage.removeItem("user");
-      localStorage.removeItem("token");
+      clearAuthTokens();
       router.push("/login");
       return;
     }
@@ -409,13 +711,17 @@ export function WhatsAppTab() {
     }
   };
 
-  if (loading) {
+  if (loading || lockLoading) {
     return (
       <div className="flex h-full items-center justify-center">
         <CarLoader />
       </div>
     );
   }
+
+  const needsInitialPassword = !hasLock;
+  const isSetupLocked = hasLock && !isUnlocked;
+  const isAccessBlocked = needsInitialPassword || isSetupLocked;
 
   return (
     <div className="w-full max-w-6xl mx-auto flex flex-col gap-6 p-4">
@@ -456,34 +762,334 @@ export function WhatsAppTab() {
           </div>
         </div>
 
-        {/* Sub-tab Pill Switcher */}
-        <div className="flex items-center p-1 bg-gray-100 dark:bg-[#151922] rounded-xl border border-gray-200/80 dark:border-[#2c3242] self-stretch sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("connection")}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-              activeSubTab === "connection"
-                ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-sm"
-                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
-            }`}
-          >
-            <Sliders className="w-3.5 h-3.5 text-[#c1552c]" />
-            <span>Connection & Settings</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab("templates")}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-              activeSubTab === "templates"
-                ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-sm"
-                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-[#128C7E]" />
-            <span>Templates & Preview</span>
-          </button>
+        {/* Sub-tab Pill Switcher & Lock Controls */}
+        <div className="flex flex-wrap items-center gap-2.5 self-stretch sm:self-auto">
+          {needsInitialPassword ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-[#c1552c]/10 text-[#c1552c] border border-[#c1552c]/30">
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>{t("Password Required")}</span>
+            </span>
+          ) : isSetupLocked ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
+              <Lock className="w-3.5 h-3.5" />
+              <span>{t("Locked")}</span>
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={handleLockNow}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 transition-colors cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{t("Lock Now")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={openLockModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-gray-100 hover:bg-gray-200 dark:bg-[#151922] dark:hover:bg-[#2c3242] text-gray-700 dark:text-[#f2e9de] border border-gray-200 dark:border-[#2c3242] transition-colors cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5 text-[#c1552c]" />
+                <span>{t("Change Lock")}</span>
+              </button>
+            </>
+          )}
+
+          {!isAccessBlocked && (
+            <div className="flex items-center p-1 bg-gray-100 dark:bg-[#151922] rounded-xl border border-gray-200/80 dark:border-[#2c3242]">
+              <button
+                type="button"
+                onClick={() => setActiveSubTab("connection")}
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                  activeSubTab === "connection"
+                    ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-sm"
+                    : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5 text-[#c1552c]" />
+                <span>Connection & Settings</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab("templates")}
+                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                  activeSubTab === "templates"
+                    ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-sm"
+                    : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-[#128C7E]" />
+                <span>Templates & Preview</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Priority Step 1: Require Setting a Lock Password First when None Exists */}
+      {needsInitialPassword && (
+        <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-2xl p-8 shadow-sm max-w-md mx-auto w-full my-6">
+          <div className="flex flex-col items-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] flex items-center justify-center mb-4">
+              <KeyRound className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de]">
+              {t("Set WhatsApp Setup Password")}
+            </h2>
+            <p className="text-xs text-gray-600 dark:text-[#a8967b] mt-2 leading-relaxed">
+              {t("First, set a security password to protect WhatsApp API connections, Switch Off Mode, budget limits, and templates from unauthorized changes.")}
+            </p>
+          </div>
+
+          <form onSubmit={handleSaveLockPassword} className="mt-6 space-y-4">
+            {lockModalError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{lockModalError}</span>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="whatsapp-initial-password"
+                className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+              >
+                {t("New Password")}
+              </label>
+              <div className="relative">
+                <input
+                  id="whatsapp-initial-password"
+                  type={showUnlockPassword ? "text" : "password"}
+                  value={newLockPassword}
+                  onChange={(e) => setNewLockPassword(e.target.value)}
+                  placeholder={t("At least 4 characters")}
+                  autoFocus
+                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowUnlockPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-[#f2e9de]"
+                  aria-label={showUnlockPassword ? t("Hide password") : t("Show password")}
+                >
+                  {showUnlockPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="whatsapp-initial-confirm-password"
+                className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+              >
+                {t("Confirm Password")}
+              </label>
+              <input
+                id="whatsapp-initial-confirm-password"
+                type={showUnlockPassword ? "text" : "password"}
+                value={confirmLockPassword}
+                onChange={(e) => setConfirmLockPassword(e.target.value)}
+                placeholder={t("Re-enter password")}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={lockModalSaving}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#c1552c] hover:bg-[#a84a26] text-white text-sm font-semibold transition-colors shadow-md shadow-[#c1552c]/20 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span>{lockModalSaving ? t("Saving...") : t("Set Password & Open Setup")}</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Password Lock Gate when WhatsApp Setup is Locked */}
+      {isSetupLocked && (
+        <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-2xl p-8 shadow-sm max-w-md mx-auto w-full my-6">
+          <div className="flex flex-col items-center text-center">
+            <div className="w-14 h-14 rounded-2xl bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] flex items-center justify-center mb-4">
+              {showResetView ? <KeyRound className="w-7 h-7" /> : <Lock className="w-7 h-7" />}
+            </div>
+            <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de]">
+              {showResetView ? t("Reset WhatsApp Setup Password") : t("WhatsApp Setup is Locked")}
+            </h2>
+            <p className="text-xs text-gray-600 dark:text-[#a8967b] mt-2 leading-relaxed">
+              {showResetView
+                ? isDemoAccount
+                  ? t("Set a new WhatsApp Setup password for Demo Mode.")
+                  : t("Verify your school account login password to set a new WhatsApp Setup password.")
+                : t("Enter the password to view and modify WhatsApp API connections, Switch Off Mode, budget limits, and templates.")}
+            </p>
+          </div>
+
+          {!showResetView ? (
+            <form onSubmit={handleUnlockSubmit} className="mt-6 space-y-4">
+              {unlockError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{unlockError}</span>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="whatsapp-unlock-password"
+                  className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+                >
+                  {t("Password")}
+                </label>
+                <div className="relative">
+                  <input
+                    id="whatsapp-unlock-password"
+                    type={showUnlockPassword ? "text" : "password"}
+                    value={unlockPassword}
+                    onChange={(e) => setUnlockPassword(e.target.value)}
+                    placeholder={t("Enter WhatsApp Setup password")}
+                    autoFocus
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowUnlockPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-[#f2e9de]"
+                    aria-label={showUnlockPassword ? t("Hide password") : t("Show password")}
+                  >
+                    {showUnlockPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={unlockSubmitting}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#c1552c] hover:bg-[#a84a26] text-white text-sm font-semibold transition-colors shadow-md shadow-[#c1552c]/20 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>{unlockSubmitting ? t("Verifying...") : t("Unlock WhatsApp Setup")}</span>
+              </button>
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={openResetView}
+                  className="text-xs font-semibold text-[#c1552c] hover:underline cursor-pointer"
+                >
+                  {t("Forgot password? Reset Lock")}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleResetLockSubmit} className="mt-6 space-y-4">
+              {resetError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{resetError}</span>
+                </div>
+              )}
+
+              {!isDemoAccount && (
+                <>
+                  <div>
+                    <label
+                      htmlFor="whatsapp-reset-identifier"
+                      className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+                    >
+                      {t("School Account (Email / Mobile / Name)")}
+                    </label>
+                    <input
+                      id="whatsapp-reset-identifier"
+                      type="text"
+                      value={resetIdentifier}
+                      onChange={(e) => setResetIdentifier(e.target.value)}
+                      placeholder={t("Enter registered email or mobile")}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="whatsapp-reset-account-password"
+                      className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+                    >
+                      {t("Account Login Password")}
+                    </label>
+                    <input
+                      id="whatsapp-reset-account-password"
+                      type="password"
+                      value={accountPassword}
+                      onChange={(e) => setAccountPassword(e.target.value)}
+                      placeholder={t("Enter your main login password")}
+                      autoFocus
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label
+                  htmlFor="whatsapp-reset-new-password"
+                  className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+                >
+                  {t("New WhatsApp Password")}
+                </label>
+                <input
+                  id="whatsapp-reset-new-password"
+                  type="password"
+                  value={resetNewPassword}
+                  onChange={(e) => setResetNewPassword(e.target.value)}
+                  placeholder={t("At least 4 characters")}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="whatsapp-reset-confirm-password"
+                  className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1.5"
+                >
+                  {t("Confirm New Password")}
+                </label>
+                <input
+                  id="whatsapp-reset-confirm-password"
+                  type="password"
+                  value={resetConfirmPassword}
+                  onChange={(e) => setResetConfirmPassword(e.target.value)}
+                  placeholder={t("Re-enter new password")}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                />
+              </div>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowResetView(false);
+                    setResetError("");
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 dark:bg-[#151922] dark:hover:bg-[#2c3242] text-gray-700 dark:text-[#f2e9de] border border-gray-200 dark:border-[#2c3242] text-xs font-bold transition-colors cursor-pointer"
+                >
+                  {t("Back")}
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetSubmitting}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#c1552c] hover:bg-[#a84a26] text-white text-sm font-semibold transition-colors shadow-md shadow-[#c1552c]/20 flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>{resetSubmitting ? t("Resetting...") : t("Reset & Unlock")}</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {!isAccessBlocked && (
+        <>
 
       {/* Alert Banner when Switch Off Mode is Active */}
       {switchOffMode && (
@@ -876,6 +1482,117 @@ export function WhatsAppTab() {
           initialLanguage={defaultLanguage}
           onLanguageChange={setDefaultLanguage}
         />
+      )}
+        </>
+      )}
+
+      {/* Set / Change / Remove Lock Password Modal */}
+      {showLockModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4">
+          <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-[#2c3242]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#c1552c]/10 text-[#c1552c] flex items-center justify-center">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-[#f2e9de]">
+                    {hasLock ? t("Manage WhatsApp Setup Lock") : t("Set WhatsApp Setup Password")}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 dark:text-[#a8967b]">
+                    {t("Protect WhatsApp settings, API keys, and templates.")}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLockModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-[#f2e9de] hover:bg-gray-100 dark:hover:bg-[#2c3242]"
+                aria-label={t("Close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLockPassword} className="p-6 space-y-4">
+              {lockModalError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs font-medium text-rose-700 dark:text-rose-300">
+                  {lockModalError}
+                </div>
+              )}
+              {lockModalSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  {lockModalSuccess}
+                </div>
+              )}
+
+              {hasLock && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1">
+                    {t("Current Password")}
+                  </label>
+                  <input
+                    type="password"
+                    value={currentLockPassword}
+                    onChange={(e) => setCurrentLockPassword(e.target.value)}
+                    placeholder={t("Enter current password")}
+                    className="w-full px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1">
+                  {hasLock ? t("New Password") : t("Lock Password")}
+                </label>
+                <input
+                  type="password"
+                  value={newLockPassword}
+                  onChange={(e) => setNewLockPassword(e.target.value)}
+                  placeholder={t("At least 4 characters")}
+                  className="w-full px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 dark:text-[#f2e9de] mb-1">
+                  {t("Confirm Password")}
+                </label>
+                <input
+                  type="password"
+                  value={confirmLockPassword}
+                  onChange={(e) => setConfirmLockPassword(e.target.value)}
+                  placeholder={t("Re-enter password")}
+                  className="w-full px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242] text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                />
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                {hasLock && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveLock}
+                    disabled={lockModalSaving}
+                    className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {t("Remove Lock")}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={lockModalSaving}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-[#c1552c] hover:bg-[#a84a26] text-white text-sm font-semibold transition-colors shadow-md shadow-[#c1552c]/20 disabled:opacity-60 cursor-pointer"
+                >
+                  {lockModalSaving
+                    ? t("Saving...")
+                    : hasLock
+                    ? t("Update Password")
+                    : t("Enable Password Lock")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

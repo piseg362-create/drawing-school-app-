@@ -1,4 +1,5 @@
 import prisma from "../../config/database.js";
+import { wakeMessageWorker } from "../../../worker/messageWorker.js";
 
 export async function updateStudent(req, res) {
   try {
@@ -31,7 +32,7 @@ export async function updateStudent(req, res) {
         const templateIds = completionTemplates.map(t => t.id);
         
         if (templateIds.length > 0 && studentMobile) {
-          await prisma.messageQueue.updateMany({
+          const expedited = await prisma.messageQueue.updateMany({
             where: {
               templateId: { in: templateIds },
               recipient: studentMobile,
@@ -39,6 +40,9 @@ export async function updateStudent(req, res) {
             },
             data: { scheduledAt: new Date() }
           });
+          if (expedited.count > 0) {
+            wakeMessageWorker();
+          }
         }
       } catch (msgErr) {
         console.warn("Notice: could not expedite completion message on student status change:", msgErr.message);

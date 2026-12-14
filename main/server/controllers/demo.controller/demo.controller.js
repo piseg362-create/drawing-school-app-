@@ -1,5 +1,27 @@
 import prisma from "../../config/database.js";
 
+const DEMO_DURATION_DAYS = 15;
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+/**
+ * Calculates remaining trial days from a start timestamp using full elapsed days.
+ */
+export function calculateTrialStatus(startDateValue, now = new Date(), durationDays = DEMO_DURATION_DAYS) {
+  const startTime = new Date(startDateValue).getTime();
+  if (Number.isNaN(startTime)) {
+    return { remainingDays: 0, isExpired: true };
+  }
+
+  const elapsedMs = Math.max(0, now.getTime() - startTime);
+  const elapsedDays = Math.floor(elapsedMs / MS_PER_DAY);
+  const remainingDays = Math.max(0, durationDays - elapsedDays);
+
+  return {
+    remainingDays,
+    isExpired: remainingDays <= 0,
+  };
+}
+
 export async function getDemoStatus(req, res) {
   try {
     let demo = await prisma.demoStatus.findFirst({});
@@ -22,27 +44,14 @@ export async function getDemoStatus(req, res) {
       });
     }
 
-    const demoDuration = 15; // days
-    const now = new Date();
-    const startDate = new Date(demo.startDate);
-    
-    // calculate diff (for testing: 1 real minute = 3 fake days, so 5 minutes = 15 days)
-    const diffTime = now.getTime() - startDate.getTime();
-    const diffMinutes = Math.floor(diffTime / (1000 * 60));
-    const diffDays = diffMinutes * 3;
-    
-    let remainingDays = demoDuration - diffDays;
-    
-    if (remainingDays < 0) {
-      remainingDays = 0;
-    }
+    const { remainingDays, isExpired } = calculateTrialStatus(demo.startDate);
 
     return res.status(200).json({
       success: true,
       isDemo: demo.isDemo,
       startDate: demo.startDate,
-      remainingDays: remainingDays,
-      isExpired: remainingDays <= 0
+      remainingDays,
+      isExpired,
     });
   } catch (error) {
     console.error("Error fetching demo status:", error);

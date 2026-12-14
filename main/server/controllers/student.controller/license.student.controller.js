@@ -1,5 +1,6 @@
 import prisma from "../../config/database.js";
 import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
+import { wakeMessageWorker } from "../../../worker/messageWorker.js";
 
 const TEMPLATE_BODIES = {
   en: "Driving License Test Schedule Notification\n\nHello {{1}},\n\nYour RTO Driving License Test has been scheduled by {{2}}.\n\nTest Date: {{3}}\nReporting Time: {{4}}\nLocation / Track: {{5}}\nDocuments Required: {{6}}\n\nPlease reach 15 minutes before your scheduled time. Drive safely and all the best!\n\nRegards,\n{{2}} Team.",
@@ -127,6 +128,7 @@ export async function sendLicenseTestSchedule(req, res) {
           },
         },
       });
+      wakeMessageWorker();
     } else {
       console.log(`🛑 Skipping license test WhatsApp queue: ${sendingBlock.reason}`);
     }

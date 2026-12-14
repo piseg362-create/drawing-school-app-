@@ -69,6 +69,13 @@ function autoMigrateDatabase(dbPath) {
       }
     }
 
+    // 1b. Auto-heal SchoolSetUp columns
+    const schoolCols = db.prepare("PRAGMA table_info('SchoolSetUp');").all().map(c => c.name);
+    if (schoolCols.length > 0 && !schoolCols.includes('whatsappLockHash')) {
+      console.log('[auto-migrate] Adding whatsappLockHash column to SchoolSetUp');
+      db.exec("ALTER TABLE SchoolSetUp ADD COLUMN whatsappLockHash TEXT;");
+    }
+
     // 2. Auto-heal StudentAttendance table
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table';").all().map(t => t.name);
     if (!tables.includes('StudentAttendance')) {

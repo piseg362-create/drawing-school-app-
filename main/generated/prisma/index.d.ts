@@ -16076,6 +16076,7 @@ export namespace Prisma {
     enableAttendanceReminder: boolean | null
     reminderBeforeMinutes: number | null
     lastAttendanceReminderDate: string | null
+    whatsappLockHash: string | null
   }
 
   export type SchoolSetUpMaxAggregateOutputType = {
@@ -16096,6 +16097,7 @@ export namespace Prisma {
     enableAttendanceReminder: boolean | null
     reminderBeforeMinutes: number | null
     lastAttendanceReminderDate: string | null
+    whatsappLockHash: string | null
   }
 
   export type SchoolSetUpCountAggregateOutputType = {
@@ -16116,6 +16118,7 @@ export namespace Prisma {
     enableAttendanceReminder: number
     reminderBeforeMinutes: number
     lastAttendanceReminderDate: number
+    whatsappLockHash: number
     _all: number
   }
 
@@ -16148,6 +16151,7 @@ export namespace Prisma {
     enableAttendanceReminder?: true
     reminderBeforeMinutes?: true
     lastAttendanceReminderDate?: true
+    whatsappLockHash?: true
   }
 
   export type SchoolSetUpMaxAggregateInputType = {
@@ -16168,6 +16172,7 @@ export namespace Prisma {
     enableAttendanceReminder?: true
     reminderBeforeMinutes?: true
     lastAttendanceReminderDate?: true
+    whatsappLockHash?: true
   }
 
   export type SchoolSetUpCountAggregateInputType = {
@@ -16188,6 +16193,7 @@ export namespace Prisma {
     enableAttendanceReminder?: true
     reminderBeforeMinutes?: true
     lastAttendanceReminderDate?: true
+    whatsappLockHash?: true
     _all?: true
   }
 
@@ -16295,6 +16301,7 @@ export namespace Prisma {
     enableAttendanceReminder: boolean
     reminderBeforeMinutes: number
     lastAttendanceReminderDate: string | null
+    whatsappLockHash: string | null
     _count: SchoolSetUpCountAggregateOutputType | null
     _avg: SchoolSetUpAvgAggregateOutputType | null
     _sum: SchoolSetUpSumAggregateOutputType | null
@@ -16334,6 +16341,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: boolean
     lastAttendanceReminderDate?: boolean
+    whatsappLockHash?: boolean
   }, ExtArgs["result"]["schoolSetUp"]>
 
   export type SchoolSetUpSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
@@ -16354,6 +16362,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: boolean
     lastAttendanceReminderDate?: boolean
+    whatsappLockHash?: boolean
   }, ExtArgs["result"]["schoolSetUp"]>
 
   export type SchoolSetUpSelectUpdateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
@@ -16374,6 +16383,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: boolean
     lastAttendanceReminderDate?: boolean
+    whatsappLockHash?: boolean
   }, ExtArgs["result"]["schoolSetUp"]>
 
   export type SchoolSetUpSelectScalar = {
@@ -16394,9 +16404,10 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: boolean
     lastAttendanceReminderDate?: boolean
+    whatsappLockHash?: boolean
   }
 
-  export type SchoolSetUpOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "school_name" | "support_Email" | "address" | "contact_Number" | "createdAt" | "updatedAt" | "systemID" | "reminderDays" | "enableOnboardingMsg" | "enableReminderMsg" | "enableCompletionMsg" | "workingStartTime" | "workingEndTime" | "enableAttendanceReminder" | "reminderBeforeMinutes" | "lastAttendanceReminderDate", ExtArgs["result"]["schoolSetUp"]>
+  export type SchoolSetUpOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "school_name" | "support_Email" | "address" | "contact_Number" | "createdAt" | "updatedAt" | "systemID" | "reminderDays" | "enableOnboardingMsg" | "enableReminderMsg" | "enableCompletionMsg" | "workingStartTime" | "workingEndTime" | "enableAttendanceReminder" | "reminderBeforeMinutes" | "lastAttendanceReminderDate" | "whatsappLockHash", ExtArgs["result"]["schoolSetUp"]>
 
   export type $SchoolSetUpPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     name: "SchoolSetUp"
@@ -16419,6 +16430,7 @@ export namespace Prisma {
       enableAttendanceReminder: boolean
       reminderBeforeMinutes: number
       lastAttendanceReminderDate: string | null
+      whatsappLockHash: string | null
     }, ExtArgs["result"]["schoolSetUp"]>
     composites: {}
   }
@@ -16859,6 +16871,7 @@ export namespace Prisma {
     readonly enableAttendanceReminder: FieldRef<"SchoolSetUp", 'Boolean'>
     readonly reminderBeforeMinutes: FieldRef<"SchoolSetUp", 'Int'>
     readonly lastAttendanceReminderDate: FieldRef<"SchoolSetUp", 'String'>
+    readonly whatsappLockHash: FieldRef<"SchoolSetUp", 'String'>
   }
     
 
@@ -23402,7 +23415,8 @@ export namespace Prisma {
     workingEndTime: 'workingEndTime',
     enableAttendanceReminder: 'enableAttendanceReminder',
     reminderBeforeMinutes: 'reminderBeforeMinutes',
-    lastAttendanceReminderDate: 'lastAttendanceReminderDate'
+    lastAttendanceReminderDate: 'lastAttendanceReminderDate',
+    whatsappLockHash: 'whatsappLockHash'
   };
 
   export type SchoolSetUpScalarFieldEnum = (typeof SchoolSetUpScalarFieldEnum)[keyof typeof SchoolSetUpScalarFieldEnum]
@@ -24552,6 +24566,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFilter<"SchoolSetUp"> | boolean
     reminderBeforeMinutes?: IntFilter<"SchoolSetUp"> | number
     lastAttendanceReminderDate?: StringNullableFilter<"SchoolSetUp"> | string | null
+    whatsappLockHash?: StringNullableFilter<"SchoolSetUp"> | string | null
   }
 
   export type SchoolSetUpOrderByWithRelationInput = {
@@ -24572,6 +24587,7 @@ export namespace Prisma {
     enableAttendanceReminder?: SortOrder
     reminderBeforeMinutes?: SortOrder
     lastAttendanceReminderDate?: SortOrderInput | SortOrder
+    whatsappLockHash?: SortOrderInput | SortOrder
   }
 
   export type SchoolSetUpWhereUniqueInput = Prisma.AtLeast<{
@@ -24595,6 +24611,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFilter<"SchoolSetUp"> | boolean
     reminderBeforeMinutes?: IntFilter<"SchoolSetUp"> | number
     lastAttendanceReminderDate?: StringNullableFilter<"SchoolSetUp"> | string | null
+    whatsappLockHash?: StringNullableFilter<"SchoolSetUp"> | string | null
   }, "id">
 
   export type SchoolSetUpOrderByWithAggregationInput = {
@@ -24615,6 +24632,7 @@ export namespace Prisma {
     enableAttendanceReminder?: SortOrder
     reminderBeforeMinutes?: SortOrder
     lastAttendanceReminderDate?: SortOrderInput | SortOrder
+    whatsappLockHash?: SortOrderInput | SortOrder
     _count?: SchoolSetUpCountOrderByAggregateInput
     _avg?: SchoolSetUpAvgOrderByAggregateInput
     _max?: SchoolSetUpMaxOrderByAggregateInput
@@ -24643,6 +24661,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolWithAggregatesFilter<"SchoolSetUp"> | boolean
     reminderBeforeMinutes?: IntWithAggregatesFilter<"SchoolSetUp"> | number
     lastAttendanceReminderDate?: StringNullableWithAggregatesFilter<"SchoolSetUp"> | string | null
+    whatsappLockHash?: StringNullableWithAggregatesFilter<"SchoolSetUp"> | string | null
   }
 
   export type StudentWhereInput = {
@@ -26154,6 +26173,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: number
     lastAttendanceReminderDate?: string | null
+    whatsappLockHash?: string | null
   }
 
   export type SchoolSetUpUncheckedCreateInput = {
@@ -26174,6 +26194,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: number
     lastAttendanceReminderDate?: string | null
+    whatsappLockHash?: string | null
   }
 
   export type SchoolSetUpUpdateInput = {
@@ -26194,6 +26215,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFieldUpdateOperationsInput | boolean
     reminderBeforeMinutes?: IntFieldUpdateOperationsInput | number
     lastAttendanceReminderDate?: NullableStringFieldUpdateOperationsInput | string | null
+    whatsappLockHash?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type SchoolSetUpUncheckedUpdateInput = {
@@ -26214,6 +26236,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFieldUpdateOperationsInput | boolean
     reminderBeforeMinutes?: IntFieldUpdateOperationsInput | number
     lastAttendanceReminderDate?: NullableStringFieldUpdateOperationsInput | string | null
+    whatsappLockHash?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type SchoolSetUpCreateManyInput = {
@@ -26234,6 +26257,7 @@ export namespace Prisma {
     enableAttendanceReminder?: boolean
     reminderBeforeMinutes?: number
     lastAttendanceReminderDate?: string | null
+    whatsappLockHash?: string | null
   }
 
   export type SchoolSetUpUpdateManyMutationInput = {
@@ -26254,6 +26278,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFieldUpdateOperationsInput | boolean
     reminderBeforeMinutes?: IntFieldUpdateOperationsInput | number
     lastAttendanceReminderDate?: NullableStringFieldUpdateOperationsInput | string | null
+    whatsappLockHash?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type SchoolSetUpUncheckedUpdateManyInput = {
@@ -26274,6 +26299,7 @@ export namespace Prisma {
     enableAttendanceReminder?: BoolFieldUpdateOperationsInput | boolean
     reminderBeforeMinutes?: IntFieldUpdateOperationsInput | number
     lastAttendanceReminderDate?: NullableStringFieldUpdateOperationsInput | string | null
+    whatsappLockHash?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type StudentCreateInput = {
@@ -27769,6 +27795,7 @@ export namespace Prisma {
     enableAttendanceReminder?: SortOrder
     reminderBeforeMinutes?: SortOrder
     lastAttendanceReminderDate?: SortOrder
+    whatsappLockHash?: SortOrder
   }
 
   export type SchoolSetUpAvgOrderByAggregateInput = {
@@ -27794,6 +27821,7 @@ export namespace Prisma {
     enableAttendanceReminder?: SortOrder
     reminderBeforeMinutes?: SortOrder
     lastAttendanceReminderDate?: SortOrder
+    whatsappLockHash?: SortOrder
   }
 
   export type SchoolSetUpMinOrderByAggregateInput = {
@@ -27814,6 +27842,7 @@ export namespace Prisma {
     enableAttendanceReminder?: SortOrder
     reminderBeforeMinutes?: SortOrder
     lastAttendanceReminderDate?: SortOrder
+    whatsappLockHash?: SortOrder
   }
 
   export type SchoolSetUpSumOrderByAggregateInput = {
