@@ -6,18 +6,117 @@ import prisma, { als } from "../../config/database.js";
 const VALID_STATUSES = ["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "NOT_TAKEN"];
 
 /**
+ * Parse a YYYY-MM-DD string or Date into a valid local Date without UTC day-shift.
+ */
+function parseLocalDate(dateInput) {
+  if (!dateInput) return new Date();
+  if (typeof dateInput === "string") {
+    const trimmed = dateInput.trim();
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (ymdMatch) {
+      const year = Number(ymdMatch[1]);
+      const month = Number(ymdMatch[2]);
+      const day = Number(ymdMatch[3]);
+      const localDate = new Date(year, month - 1, day);
+      if (
+        localDate.getFullYear() === year &&
+        localDate.getMonth() === month - 1 &&
+        localDate.getDate() === day
+      ) {
+        return localDate;
+      }
+      return null;
+    }
+  }
+  const parsed = new Date(dateInput);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Compute local start/end bounds for a calendar date.
+ */
+function getDayBounds(dateInput) {
+  const baseDate = parseLocalDate(dateInput);
+  if (!baseDate) return null;
+
+  const startOfDay = new Date(baseDate);
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const endOfDay = new Date(baseDate);
+  endOfDay.setHours(23, 59, 59, 999);
+
+  return { startOfDay, endOfDay };
+}
+
+/**
+ * Create, update, skip, or clear a single attendance day for one instructor.
+ */
+async function upsertAttendanceDay({
+  instructorId,
+  startOfDay,
+  endOfDay,
+  attendanceStatus,
+  note,
+  overwriteExisting = true,
+}) {
+  const existing = await prisma.attendance.findFirst({
+    where: {
+      instructorId,
+      date: {
+        gte: startOfDay,
+        lte: endOfDay,
+      },
+    },
+  });
+
+  if (attendanceStatus === "NOT_TAKEN") {
+    if (existing) {
+      await prisma.attendance.delete({ where: { id: existing.id } });
+      return { action: "cleared", record: null };
+    }
+    return { action: "skipped", record: null };
+  }
+
+  if (existing) {
+    if (!overwriteExisting && existing.status !== "NOT_TAKEN") {
+      return { action: "skipped", record: existing };
+    }
+    const updated = await prisma.attendance.update({
+      where: { id: existing.id },
+      data: {
+        status: attendanceStatus,
+        note: note !== undefined ? String(note) : existing.note,
+      },
+    });
+    return { action: "updated", record: updated };
+  }
+
+  const created = await prisma.attendance.create({
+    data: {
+      instructorId,
+      date: startOfDay,
+      status: attendanceStatus,
+      note: note ? String(note) : "",
+    },
+  });
+  return { action: "created", record: created };
+}
+
+/**
  * Get daily employee attendance for all active staff members
  */
 export async function getEmployeeAttendance(req, res) {
   try {
     const { date, jobType, search } = req.query;
 
-    const baseDate = date ? new Date(date) : new Date();
-    const startOfDay = new Date(baseDate);
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const endOfDay = new Date(baseDate);
-    endOfDay.setHours(23, 59, 59, 999);
+    const bounds = getDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({
+        status: false,
+        message: "Invalid date format",
+      });
+    }
+    const { startOfDay, endOfDay } = bounds;
 
     // Filter active employees
     const instructorWhere = { isActive: true };
@@ -138,53 +237,29 @@ export async function markEmployeeAttendance(req, res) {
       });
     }
 
-    const baseDate = date ? new Date(date) : new Date();
-    const startOfDay = new Date(baseDate);
-    startOfDay.setHours(0, 0, 0, 0);
+    const bounds = getDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({
+        status: false,
+        message: "Invalid date format",
+      });
+    }
+    const { startOfDay, endOfDay } = bounds;
 
-    const endOfDay = new Date(baseDate);
-    endOfDay.setHours(23, 59, 59, 999);
-
-    const existing = await prisma.attendance.findFirst({
-      where: {
-        instructorId,
-        date: {
-          gte: startOfDay,
-          lte: endOfDay,
-        },
-      },
+    const { action, record } = await upsertAttendanceDay({
+      instructorId,
+      startOfDay,
+      endOfDay,
+      attendanceStatus,
+      note,
+      overwriteExisting: true,
     });
 
     if (attendanceStatus === "NOT_TAKEN") {
-      if (existing) {
-        await prisma.attendance.delete({
-          where: { id: existing.id },
-        });
-      }
       return res.status(200).json({
         status: true,
-        message: "Attendance cleared",
+        message: action === "cleared" ? "Attendance cleared" : "No attendance record to clear",
         data: null,
-      });
-    }
-
-    let record;
-    if (existing) {
-      record = await prisma.attendance.update({
-        where: { id: existing.id },
-        data: {
-          status: attendanceStatus,
-          note: note !== undefined ? String(note) : existing.note,
-        },
-      });
-    } else {
-      record = await prisma.attendance.create({
-        data: {
-          instructorId,
-          date: startOfDay,
-          status: attendanceStatus,
-          note: note ? String(note) : "",
-        },
       });
     }
 
@@ -224,48 +299,24 @@ export async function markAllEmployeesAttendance(req, res) {
       });
     }
 
-    const baseDate = date ? new Date(date) : new Date();
-    const startOfDay = new Date(baseDate);
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const endOfDay = new Date(baseDate);
-    endOfDay.setHours(23, 59, 59, 999);
+    const bounds = getDayBounds(date);
+    if (!bounds) {
+      return res.status(400).json({
+        status: false,
+        message: "Invalid date format",
+      });
+    }
+    const { startOfDay, endOfDay } = bounds;
 
     for (const instructorId of instructorIds) {
-      const existing = await prisma.attendance.findFirst({
-        where: {
-          instructorId,
-          date: {
-            gte: startOfDay,
-            lte: endOfDay,
-          },
-        },
+      await upsertAttendanceDay({
+        instructorId,
+        startOfDay,
+        endOfDay,
+        attendanceStatus,
+        note,
+        overwriteExisting: true,
       });
-
-      if (attendanceStatus === "NOT_TAKEN") {
-        if (existing) {
-          await prisma.attendance.delete({
-            where: { id: existing.id },
-          });
-        }
-      } else if (existing) {
-        await prisma.attendance.update({
-          where: { id: existing.id },
-          data: {
-            status: attendanceStatus,
-            note: note !== undefined ? String(note) : existing.note,
-          },
-        });
-      } else {
-        await prisma.attendance.create({
-          data: {
-            instructorId,
-            date: startOfDay,
-            status: attendanceStatus,
-            note: note ? String(note) : "",
-          },
-        });
-      }
     }
 
     return res.status(200).json({
@@ -277,6 +328,148 @@ export async function markAllEmployeesAttendance(req, res) {
     return res.status(500).json({
       status: false,
       message: error.message || "Failed to bulk mark employee attendance",
+    });
+  }
+}
+
+/**
+ * Backfill / add missed employee attendance for a single past date, multiple dates, or a date range.
+ */
+export async function markMissedEmployeeAttendance(req, res) {
+  try {
+    const {
+      instructorId,
+      startDate,
+      endDate,
+      dates,
+      status,
+      note,
+      overwriteExisting = false,
+    } = req.body;
+
+    if (!instructorId) {
+      return res.status(400).json({
+        status: false,
+        message: "instructorId is required",
+      });
+    }
+
+    const attendanceStatus = (status || "PRESENT").toUpperCase();
+    if (!VALID_STATUSES.includes(attendanceStatus)) {
+      return res.status(400).json({
+        status: false,
+        message: `Invalid status. Must be one of: ${VALID_STATUSES.join(", ")}`,
+      });
+    }
+
+    const instructor = await prisma.instructor.findFirst({
+      where: { id: instructorId },
+      select: { id: true, name: true },
+    });
+    if (!instructor) {
+      return res.status(404).json({
+        status: false,
+        message: "Instructor not found",
+      });
+    }
+
+    // Build deduplicated sorted list of local calendar days
+    const dayMap = new Map();
+    const toLocalKey = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    if (Array.isArray(dates) && dates.length > 0) {
+      if (dates.length > 62) {
+        return res.status(400).json({
+          status: false,
+          message: "Cannot backfill more than 62 dates in a single request",
+        });
+      }
+      for (const item of dates) {
+        const parsed = parseLocalDate(item);
+        if (!parsed) {
+          return res.status(400).json({
+            status: false,
+            message: `Invalid date in dates list: ${item}`,
+          });
+        }
+        dayMap.set(toLocalKey(parsed), parsed);
+      }
+    } else if (startDate) {
+      const start = parseLocalDate(startDate);
+      const end = endDate ? parseLocalDate(endDate) : start;
+      if (!start || !end) {
+        return res.status(400).json({
+          status: false,
+          message: "Invalid startDate or endDate",
+        });
+      }
+      start.setHours(0, 0, 0, 0);
+      end.setHours(0, 0, 0, 0);
+
+      if (end < start) {
+        return res.status(400).json({
+          status: false,
+          message: "endDate must be on or after startDate",
+        });
+      }
+
+      const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+      if (diffDays > 62) {
+        return res.status(400).json({
+          status: false,
+          message: "Date range cannot exceed 62 days",
+        });
+      }
+
+      const cursor = new Date(start);
+      while (cursor <= end) {
+        dayMap.set(toLocalKey(cursor), new Date(cursor));
+        cursor.setDate(cursor.getDate() + 1);
+      }
+    } else {
+      return res.status(400).json({
+        status: false,
+        message: "Provide startDate/endDate or a dates array",
+      });
+    }
+
+    const summary = {
+      created: 0,
+      updated: 0,
+      skipped: 0,
+      cleared: 0,
+      totalDays: dayMap.size,
+    };
+
+    const resolvedNote = note !== undefined && String(note).trim() !== ""
+      ? String(note).trim()
+      : "Missed attendance added";
+
+    for (const targetDate of dayMap.values()) {
+      const { startOfDay, endOfDay } = getDayBounds(targetDate);
+      const result = await upsertAttendanceDay({
+        instructorId,
+        startOfDay,
+        endOfDay,
+        attendanceStatus,
+        note: resolvedNote,
+        overwriteExisting: Boolean(overwriteExisting),
+      });
+      summary[result.action] = (summary[result.action] || 0) + 1;
+    }
+
+    const appliedCount = summary.created + summary.updated + summary.cleared;
+    return res.status(200).json({
+      status: true,
+      message: `Updated ${appliedCount} of ${summary.totalDays} day(s) for ${instructor.name}${summary.skipped > 0 ? ` (${summary.skipped} already marked, skipped)` : ""}`,
+      data: summary,
+    });
+  } catch (error) {
+    console.error("Error adding missed employee attendance:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to add missed employee attendance",
     });
   }
 }

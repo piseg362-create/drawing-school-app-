@@ -3,7 +3,16 @@ import multer from "multer";
 import os from "os";
 import path from "path";
 import fs from "fs";
-import { downloadBackup, restoreBackup } from "../../controllers/backup.controller/backup.controller.js";
+import {
+  dismissBackupReminder,
+  downloadBackup,
+  getBackupStatus,
+  openBackupFolder,
+  restoreBackup,
+  restoreLocalBackup,
+  saveBackupSettings,
+  triggerManualBackup,
+} from "../../controllers/backup.controller/backup.controller.js";
 
 const app = express.Router();
 
@@ -15,6 +24,12 @@ if (!fs.existsSync(uploadDir)) {
 const upload = multer({ dest: uploadDir });
 
 app.get("/download", downloadBackup);
-app.post("/restore", upload.single('dbfile'), restoreBackup);
+app.post("/restore", upload.single("dbfile"), restoreBackup);
+app.post("/restore-local", restoreLocalBackup);
+app.get("/status", getBackupStatus);
+app.put("/settings", saveBackupSettings);
+app.post("/run", triggerManualBackup);
+app.post("/dismiss-reminder", dismissBackupReminder);
+app.post("/open-folder", openBackupFolder);
 
 export default app;

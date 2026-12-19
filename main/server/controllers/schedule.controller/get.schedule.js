@@ -1,4 +1,11 @@
-import prisma from "../../config/database.js";
+import prisma, { als } from "../../config/database.js";
+import {
+  DEFAULT_SLOT_CAPACITY,
+  STANDARD_BATCH_SLOTS,
+  checkSlotConflicts,
+  doBatchTimesOverlap,
+  getActiveScheduleEntries,
+} from "../../services/scheduleService.js";
 
 export async function getSchedules(req, res) {
   try {
@@ -148,6 +155,206 @@ export async function getSchedules(req, res) {
     return res.status(500).json({
       status: false,
       message: error.message || "Something went wrong",
+    });
+  }
+}
+
+export async function getScheduleAvailability(req, res) {
+  try {
+    const targetDate = req.query.date ? new Date(req.query.date) : new Date();
+    const [cars, instructors, activeEntries, allStudents] = await Promise.all([
+      prisma.car.findMany({ orderBy: { name: "asc" } }),
+      prisma.instructor.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
+      getActiveScheduleEntries(targetDate),
+      prisma.student.findMany({
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          name: true,
+          mobile: true,
+          Assigned_Instructor: true,
+          Assigned_car_id: true,
+          Enrollment_status: true,
+          Course_Start_date: true,
+          Course_End_Date: true,
+        },
+      }),
+    ]);
+
+    const customSlots = activeEntries
+      .map((e) => e.batchTime)
+      .filter((t) => t && !STANDARD_BATCH_SLOTS.includes(t));
+    const slotList = [...STANDARD_BATCH_SLOTS, ...new Set(customSlots)];
+
+    const matrix = slotList.map((slot) => {
+      const bookingsInSlot = activeEntries.filter((e) =>
+        doBatchTimesOverlap(slot, e.batchTime)
+      );
+      const carBookings = {};
+      const instructorBookings = {};
+
+      for (const booking of bookingsInSlot) {
+        if (booking.carId) {
+          if (!carBookings[booking.carId]) carBookings[booking.carId] = [];
+          carBookings[booking.carId].push({
+            studentId: booking.studentId,
+            studentName: booking.studentName,
+            instructorName: booking.instructorName,
+            batchTime: booking.batchTime,
+          });
+        }
+        if (booking.instructorId) {
+          if (!instructorBookings[booking.instructorId]) {
+            instructorBookings[booking.instructorId] = [];
+          }
+          instructorBookings[booking.instructorId].push({
+            studentId: booking.studentId,
+            studentName: booking.studentName,
+            carName: booking.carName,
+            batchTime: booking.batchTime,
+          });
+        }
+      }
+
+      return {
+        batchTime: slot,
+        capacity: DEFAULT_SLOT_CAPACITY,
+        bookedCount: bookingsInSlot.length,
+        carBookings,
+        instructorBookings,
+      };
+    });
+
+    let conflictCheck = null;
+    if (req.query.batchTime) {
+      conflictCheck = await checkSlotConflicts({
+        batchTime: req.query.batchTime,
+        carId: req.query.carId || null,
+        instructorId: req.query.instructorId || null,
+        excludeStudentId: req.query.excludeStudentId || null,
+        startDate: req.query.startDate || null,
+        referenceDate: targetDate,
+      });
+    }
+
+    const activeStudents = allStudents.filter((s) => {
+      const status = String(s.Enrollment_status || "").toLowerCase();
+      return status !== "completed" && status !== "cancelled";
+    });
+
+    return res.status(200).json({
+      status: true,
+      data: {
+        capacity: DEFAULT_SLOT_CAPACITY,
+        cars,
+        instructors,
+        students: activeStudents,
+        slots: matrix,
+        conflictCheck,
+      },
+    });
+  } catch (error) {
+    console.error("Error fetching schedule availability:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to load schedule availability",
+    });
+  }
+}
+
+export async function assignSchedule(req, res) {
+  try {
+    const {
+      studentId,
+      carId,
+      instructorId,
+      batchTime,
+      duration = "1h",
+      allowConflictOverride = false,
+    } = req.body || {};
+
+    if (!studentId || !batchTime) {
+      return res.status(400).json({
+        status: false,
+        message: "studentId and batchTime are required.",
+      });
+    }
+
+    const student = await prisma.student.findFirst({ where: { id: studentId } });
+    if (!student) {
+      return res.status(404).json({ status: false, message: "Student not found." });
+    }
+
+    const effectiveCarId = carId !== undefined ? carId || null : student.Assigned_car_id;
+    const effectiveInstructorId =
+      instructorId !== undefined ? instructorId || null : student.Assigned_Instructor;
+
+    if (!allowConflictOverride) {
+      const conflicts = await checkSlotConflicts({
+        batchTime,
+        carId: effectiveCarId,
+        instructorId: effectiveInstructorId,
+        excludeStudentId: studentId,
+        startDate: student.Course_Start_date,
+        endDate: student.Course_End_Date,
+      });
+
+      if (conflicts.hasConflict) {
+        return res.status(409).json({
+          status: false,
+          message: conflicts.message || "Schedule conflict detected.",
+          conflicts,
+        });
+      }
+    }
+
+    const currentTenantId = als.getStore() || req.headers["x-system-id"] || student.systemID || null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.student.update({
+        where: { id: studentId },
+        data: {
+          ...(carId !== undefined ? { Assigned_car_id: carId || null } : {}),
+          ...(instructorId !== undefined ? { Assigned_Instructor: instructorId || null } : {}),
+        },
+      });
+
+      const existingSchedule = await tx.schedule.findFirst({
+        where: { student_id: studentId },
+      });
+
+      if (existingSchedule) {
+        return tx.schedule.update({
+          where: { id: existingSchedule.id },
+          data: {
+            Batch_time: batchTime,
+            Duration_time: duration,
+            Car_id: effectiveCarId,
+          },
+        });
+      }
+
+      return tx.schedule.create({
+        data: {
+          student_id: studentId,
+          Batch_time: batchTime,
+          Duration_time: duration,
+          Car_id: effectiveCarId,
+          systemID: currentTenantId,
+        },
+      });
+    });
+
+    return res.status(200).json({
+      status: true,
+      message: "Lesson schedule saved successfully!",
+      data: result,
+    });
+  } catch (error) {
+    console.error("Error assigning schedule:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to save lesson schedule",
     });
   }
 }

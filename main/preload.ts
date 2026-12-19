@@ -4,6 +4,9 @@ const handler = {
   send<T>(channel: string, value?: T) {
     ipcRenderer.send(channel, value)
   },
+  invoke<T = unknown, R = unknown>(channel: string, value?: T): Promise<R> {
+    return ipcRenderer.invoke(channel, value)
+  },
   on<T>(channel: string, callback: (...args: T[]) => void) {
     const subscription = (_event: IpcRendererEvent, ...args: T[]) =>
       callback(...args)

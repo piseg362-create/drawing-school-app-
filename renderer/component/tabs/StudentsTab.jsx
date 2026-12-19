@@ -42,11 +42,13 @@ import {
   PopoverTrigger,
 } from "../../components/ui/popover";
 import { format } from "date-fns";
-import { CalendarIcon, Car, Send } from "lucide-react";
+import { CalendarIcon, Car, Send, ClipboardCheck, AlertTriangle, CheckCircle2, FileCheck2, Users, IdCard } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { toast } from "sonner";
 import { StudentProfile } from "./StudentProfile";
 import { SendLicenseTestModal } from "./SendLicenseTestModal";
+import { StudentIdCardModal } from "./StudentIdCardModal";
+import { StudentQrVerifyModal } from "./StudentQrVerifyModal";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
 export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
@@ -82,17 +84,71 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
     startDate: "",
     batch_time: "",
     reminderDate: "",
+    discountType: "NONE",
+    discountValue: "",
+    couponCode: "",
+    referredByStudentId: "",
+    referredByName: "",
+    enquiryId: "",
   });
+
+  const [showOptionalDiscount, setShowOptionalDiscount] = useState(false);
 
   const [isReminderCalendarOpen, setIsReminderCalendarOpen] = useState(false);
   const [licenseTestStudent, setLicenseTestStudent] = useState(null);
+  const [idCardStudent, setIdCardStudent] = useState(null);
+  const [isQrVerifyOpen, setIsQrVerifyOpen] = useState(false);
+  const [viewMode, setViewMode] = useState("students");
+  const [rtoFilter, setRtoFilter] = useState("all");
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
+    if (!initialAction) return;
     if (initialAction === "new-student") {
+      setViewMode("students");
+      setSelectedStudent(null);
       setIsEditing(false);
       setEditId(null);
+      setStep(1);
+      setIsOpen(true);
+      onActionHandled?.();
+    } else if (initialAction === "rto-pipeline") {
+      setSelectedStudent(null);
+      setViewMode("rto");
+      onActionHandled?.();
+    } else if (
+      typeof initialAction === "object" &&
+      initialAction.type === "open-student" &&
+      initialAction.student
+    ) {
+      setViewMode("students");
+      setSelectedStudent(initialAction.student);
+      onActionHandled?.();
+    } else if (
+      typeof initialAction === "object" &&
+      initialAction.type === "convert-enquiry" &&
+      initialAction.enquiry
+    ) {
+      const enq = initialAction.enquiry;
+      setViewMode("students");
+      setSelectedStudent(null);
+      setIsEditing(false);
+      setEditId(null);
+      setFormData((prev) => ({
+        ...prev,
+        name: enq.name || "",
+        mobile: enq.mobile || "",
+        packageId: enq.interestedPackageId || prev.packageId || "",
+        package_name: enq.interestedPackageName || prev.package_name || "",
+        batch_time: enq.preferredBatchTime || "",
+        referredByStudentId: enq.referredByStudentId || "",
+        referredByName: enq.referredByName || "",
+        enquiryId: enq.id || "",
+      }));
+      if (enq.referredByStudentId || enq.referredByName) {
+        setShowOptionalDiscount(true);
+      }
       setStep(1);
       setIsOpen(true);
       onActionHandled?.();
@@ -107,6 +163,101 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
   }, [searchInput]);
 
   const queryClient = useQueryClient();
+
+  const { data: slotAvailability = { slots: [] } } = useQuery({
+    queryKey: ["schedule-availability", formData.startDate || "today"],
+    enabled: isOpen,
+    queryFn: async () => {
+      const qs = formData.startDate ? `?date=${formData.startDate}` : "";
+      const res = await fetchApi(`/schedule-availability${qs}`);
+      const data = await res.json();
+      return data?.status && data?.data ? data.data : { slots: [] };
+    },
+  });
+
+  const { data: rtoPipeline = { counts: {}, data: [] }, isLoading: isRtoLoading } = useQuery({
+    queryKey: ["rto-tests", rtoFilter, searchTerm],
+    queryFn: async () => {
+      const params = new URLSearchParams({ filter: rtoFilter });
+      if (searchTerm) params.append("search", searchTerm);
+      const res = await fetchApi(`/rto-tests?${params.toString()}`);
+      const data = await res.json();
+      if (data?.status) {
+        return { counts: data.counts || {}, data: data.data || [] };
+      }
+      return { counts: {}, data: [] };
+    },
+  });
+
+  const updateRtoStatusMutation = useMutation({
+    mutationFn: async ({ studentId, status }) => {
+      const res = await fetchApi(`/students/${studentId}/license-test-status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.status) {
+        throw new Error(data.message || "Failed to update license test status");
+      }
+      return data;
+    },
+    onSuccess: () => {
+      toast.success("RTO test status updated!");
+      queryClient.invalidateQueries({ queryKey: ["rto-tests"] });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
+    },
+    onError: (err) => toast.error(err.message || "Failed to update status"),
+  });
+
+  const getSlotCapacityInfo = (slotTime) => {
+    const cap = slotAvailability.capacity || 5;
+    if (!slotTime) return { isFull: false, label: `${cap} spots free`, count: 0, capacity: cap };
+    const slotInfo = (slotAvailability.slots || []).find((s) => s.batchTime === slotTime);
+    if (!slotInfo) return { isFull: false, label: `${cap} spots free`, count: 0, capacity: cap };
+
+    const slotCap = slotInfo.capacity || cap;
+    const carList =
+      (formData.Assigned_car_id ? slotInfo.carBookings?.[formData.Assigned_car_id] : []) || [];
+    const otherCarCount = carList.filter((b) => b.studentId !== editId).length;
+
+    const instList =
+      (formData.instructorId ? slotInfo.instructorBookings?.[formData.instructorId] : []) || [];
+    const otherInstCount = instList.filter((b) => b.studentId !== editId).length;
+
+    const maxUsed = Math.max(otherCarCount, otherInstCount);
+    const remaining = Math.max(0, slotCap - maxUsed);
+
+    if (otherCarCount >= slotCap || otherInstCount >= slotCap) {
+      const reasons = [];
+      if (otherCarCount >= slotCap) reasons.push(`Car full ${otherCarCount}/${slotCap}`);
+      if (otherInstCount >= slotCap) reasons.push(`Instructor full ${otherInstCount}/${slotCap}`);
+      return {
+        isFull: true,
+        label: reasons.join(" · "),
+        count: maxUsed,
+        capacity: slotCap,
+      };
+    }
+
+    if (maxUsed > 0) {
+      return {
+        isFull: false,
+        label: `${maxUsed}/${slotCap} booked · ${remaining} left`,
+        count: maxUsed,
+        capacity: slotCap,
+      };
+    }
+
+    return {
+      isFull: false,
+      label: `Free · ${slotCap} spots`,
+      count: 0,
+      capacity: slotCap,
+    };
+  };
+
+  const selectedSlotStatus = getSlotCapacityInfo(formData.batch_time);
 
   // Updated state to handle data and pagination structure using TanStack Query
   const {
@@ -239,6 +390,12 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                 updates.package_name = packages[0].name;
                 updates.packageId = packages[0].id;
                 updates.Total_amount = packages[0].price;
+              } else if (prev.packageId && !prev.Total_amount) {
+                const matchedPkg = packages.find((p) => p.id === prev.packageId);
+                if (matchedPkg) {
+                  updates.package_name = matchedPkg.name;
+                  updates.Total_amount = matchedPkg.price;
+                }
               }
 
               if (instructors.length === 1 && !prev.instructorId) {
@@ -278,8 +435,9 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
         body: JSON.stringify(newStudent),
       });
       if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
         throw new Error(
-          res.message || `Failed to ${isEditing ? "update" : "create"} student`,
+          errBody.message || `Failed to ${isEditing ? "update" : "create"} student`,
         );
       }
       return res.json();
@@ -305,11 +463,22 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
         startDate: "",
         batch_time: "",
         reminderDate: "",
+        discountType: "NONE",
+        discountValue: "",
+        couponCode: "",
+        referredByStudentId: "",
+        referredByName: "",
+        enquiryId: "",
       });
+      setShowOptionalDiscount(false);
       // Invalidate queries to automatically refetch student and schedule data
       queryClient.invalidateQueries({ queryKey: ["students"] });
       queryClient.invalidateQueries({ queryKey: ["schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["schedule-availability"] });
+      queryClient.invalidateQueries({ queryKey: ["rto-tests"] });
       queryClient.invalidateQueries({ queryKey: ["instructors"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-enquiries"] });
+      queryClient.invalidateQueries({ queryKey: ["crm-referrals"] });
     },
     onError: (error) => {
       toast.error(error.message);
@@ -413,12 +582,8 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
         onBack={() => setSelectedStudent(null)}
         onUpdate={(updatedStudent) => {
           setSelectedStudent(updatedStudent);
-          setStudent((prev) => ({
-            ...prev,
-            data: prev.data.map((s) =>
-              s.id === updatedStudent.id ? updatedStudent : s,
-            ),
-          }));
+          queryClient.invalidateQueries({ queryKey: ["students"] });
+          queryClient.invalidateQueries({ queryKey: ["rto-tests"] });
         }}
       />
     );
@@ -427,8 +592,8 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
   return (
     <div className="space-y-6">
       {/* Header Actions */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm transition-colors duration-300">
-        <div className="flex items-center space-x-4 w-full sm:w-auto">
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-white dark:bg-[#1e222d] p-4 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm transition-colors duration-300">
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
           <input
             type="text"
             placeholder={t("Search students...")}
@@ -436,8 +601,48 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
             onChange={(e) => setSearchInput(e.target.value)}
             className="w-full sm:w-64 bg-gray-50 dark:bg-[#171a22] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-4 py-2 text-gray-900 dark:text-[#f2e9de] placeholder-gray-400 dark:placeholder-[#5a5f6e] focus:outline-none focus:border-[#c1552c] focus:ring-1 focus:ring-[#c1552c] transition-colors"
           />
+          <div className="inline-flex rounded-lg border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("students")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                viewMode === "students"
+                  ? "bg-white dark:bg-[#1e222d] text-[#c1552c] shadow-xs"
+                  : "text-gray-600 dark:text-[#8a8d96] hover:text-gray-900 dark:hover:text-[#f2e9de]"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>{t("All Students")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("rto")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                viewMode === "rto"
+                  ? "bg-white dark:bg-[#1e222d] text-[#c1552c] shadow-xs"
+                  : "text-gray-600 dark:text-[#8a8d96] hover:text-gray-900 dark:hover:text-[#f2e9de]"
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              <span>{t("RTO Test Pipeline")}</span>
+              {Number(rtoPipeline.counts?.upcoming || 0) > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#c1552c] text-white">
+                  {rtoPipeline.counts.upcoming}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsQrVerifyOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] hover:bg-gray-100 dark:hover:bg-[#252a38] text-gray-800 dark:text-[#f2e9de] text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <IdCard className="w-4 h-4 text-[#c1552c]" />
+            <span>{t("Verify ID Card")}</span>
+          </button>
         <Dialog open={isOpen} onOpenChange={handleOpenChange}>
           <DialogTrigger asChild>
             <button className="bg-[#c1552c] hover:bg-[#a64724] text-white font-medium rounded-lg px-5 py-2 transition-colors duration-200 shadow-md shadow-[#c1552c]/20 flex items-center space-x-2">
@@ -614,24 +819,35 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
               )}
 
               {/* STEP 3: Payment & Status */}
-              {step === 3 && (
+              {step === 3 && (() => {
+                const baseTotal = Number(formData.Total_amount || 0);
+                const dVal = Number(formData.discountValue || 0);
+                const calcDiscount =
+                  formData.discountType === "FLAT" && dVal > 0
+                    ? Math.min(baseTotal, Math.round(dVal))
+                    : formData.discountType === "PERCENT" && dVal > 0
+                    ? Math.min(baseTotal, Math.round((baseTotal * Math.min(100, dVal)) / 100))
+                    : 0;
+                const finalPayable = Math.max(0, baseTotal - calcDiscount);
+
+                return (
                 <div className="grid grid-cols-2 gap-4 animate-in slide-in-from-right-4 fade-in duration-300">
                   <div className="space-y-2 col-span-2 sm:col-span-1">
                     <label
                       htmlFor="Total_amount"
                       className="text-sm font-medium text-gray-700 dark:text-[#cfd3da]"
                     >
-                      Total Amount (₹)
+                      {calcDiscount > 0 ? "Final Payable (₹)" : "Total Amount (₹)"}
                     </label>
                     <input
                       id="Total_amount"
                       name="Total_amount"
                       type="number"
                       placeholder="0.00"
-                      value={formData.Total_amount}
+                      value={finalPayable}
                       disabled
                       readOnly
-                      className="flex h-10 w-full rounded-md border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] px-3 py-2 text-sm text-gray-500 dark:text-[#8a8d96] cursor-not-allowed focus:outline-none"
+                      className="flex h-10 w-full rounded-md border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] px-3 py-2 text-sm text-gray-700 dark:text-[#cfd3da] font-semibold cursor-not-allowed focus:outline-none"
                     />
                   </div>
                   <div className="space-y-2 col-span-2 sm:col-span-1">
@@ -651,6 +867,132 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                       className="flex h-10 w-full rounded-md border border-gray-300 dark:border-[#3a3d45] bg-transparent px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
                     />
                   </div>
+
+                  {/* Strictly Optional Referral & Discount Section (never forced on user) */}
+                  {!isEditing && (
+                    <div className="col-span-2 rounded-xl border border-dashed border-gray-200 dark:border-[#3a3d45] bg-gray-50/70 dark:bg-[#171a22] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-gray-600 dark:text-[#a1a7b5]">
+                          {calcDiscount > 0 || formData.referredByName
+                            ? `Optional Discount / Referral Applied (${
+                                calcDiscount > 0 ? `-₹${calcDiscount}` : "Referral linked"
+                              })`
+                            : "Referral or Discount? (Optional — leave closed if not needed)"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowOptionalDiscount((v) => !v)}
+                          className="text-xs font-semibold text-[#c1552c] hover:underline cursor-pointer shrink-0"
+                        >
+                          {showOptionalDiscount ? "Hide" : "+ Add Discount / Referral"}
+                        </button>
+                      </div>
+
+                      {showOptionalDiscount && (
+                        <div className="mt-3 pt-3 border-t border-gray-200/80 dark:border-[#2c3242] grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="text-[11px] font-medium text-gray-600 dark:text-[#a1a7b5] block mb-1">
+                              Discount Type
+                            </label>
+                            <select
+                              value={formData.discountType || "NONE"}
+                              onChange={(e) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  discountType: e.target.value,
+                                  discountValue: e.target.value === "NONE" ? "" : prev.discountValue,
+                                }))
+                              }
+                              className="w-full h-9 rounded-md border border-gray-200 dark:border-[#323848] bg-white dark:bg-[#1e222d] px-2 text-xs"
+                            >
+                              <option value="NONE">No Discount</option>
+                              <option value="FLAT">Flat ₹ Off</option>
+                              <option value="PERCENT">Percent % Off</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-medium text-gray-600 dark:text-[#a1a7b5] block mb-1">
+                              How much discount?
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              disabled={!formData.discountType || formData.discountType === "NONE"}
+                              value={formData.discountValue || ""}
+                              onChange={(e) =>
+                                setFormData((prev) => ({ ...prev, discountValue: e.target.value }))
+                              }
+                              placeholder={formData.discountType === "PERCENT" ? "e.g. 10%" : "e.g. 500"}
+                              className="w-full h-9 rounded-md border border-gray-200 dark:border-[#323848] bg-white dark:bg-[#1e222d] px-2.5 text-xs disabled:opacity-50"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-medium text-gray-600 dark:text-[#a1a7b5] block mb-1">
+                              Coupon / Note (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={formData.couponCode || ""}
+                              onChange={(e) =>
+                                setFormData((prev) => ({ ...prev, couponCode: e.target.value }))
+                              }
+                              placeholder="e.g. REF500"
+                              className="w-full h-9 rounded-md border border-gray-200 dark:border-[#323848] bg-white dark:bg-[#1e222d] px-2.5 text-xs"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="text-[11px] font-medium text-gray-600 dark:text-[#a1a7b5] block mb-1">
+                              Referred By Existing Student (Optional)
+                            </label>
+                            <select
+                              value={formData.referredByStudentId || ""}
+                              onChange={(e) => {
+                                const sid = e.target.value;
+                                const match = (student?.data || []).find((s) => s.id === sid);
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  referredByStudentId: sid,
+                                  referredByName: match ? match.name : "",
+                                }));
+                              }}
+                              className="w-full h-9 rounded-md border border-gray-200 dark:border-[#323848] bg-white dark:bg-[#1e222d] px-2 text-xs"
+                            >
+                              <option value="">None / Direct Admission</option>
+                              {(student?.data || []).map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.name} ({st.mobile})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-medium text-gray-600 dark:text-[#a1a7b5] block mb-1">
+                              Or Referrer Name
+                            </label>
+                            <input
+                              type="text"
+                              value={formData.referredByName || ""}
+                              onChange={(e) =>
+                                setFormData((prev) => ({ ...prev, referredByName: e.target.value }))
+                              }
+                              placeholder="Friend / Alumni name"
+                              className="w-full h-9 rounded-md border border-gray-200 dark:border-[#323848] bg-white dark:bg-[#1e222d] px-2.5 text-xs"
+                            />
+                          </div>
+
+                          {calcDiscount > 0 && (
+                            <div className="sm:col-span-3 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              Package Fee ₹{baseTotal} − Discount ₹{calcDiscount} = Final Payable ₹{finalPayable}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="space-y-2 col-span-2 sm:col-span-1">
                     <label
@@ -716,6 +1058,8 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                       </SelectTrigger>
                       <SelectContent>
                         {[
+                          "07:00 AM - 08:00 AM",
+                          "08:00 AM - 09:00 AM",
                           "09:00 AM - 10:00 AM",
                           "10:00 AM - 11:00 AM",
                           "11:00 AM - 12:00 PM",
@@ -728,16 +1072,46 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                           "06:00 PM - 07:00 PM",
                           "07:00 PM - 08:00 PM",
                           "08:00 PM - 09:00 PM",
-                        ].map((timeSlot) => (
-                          <SelectItem key={timeSlot} value={timeSlot}>
-                            {timeSlot}
-                          </SelectItem>
-                        ))}
+                        ].map((timeSlot) => {
+                          const slotStatus = getSlotCapacityInfo(timeSlot);
+                          return (
+                            <SelectItem key={timeSlot} value={timeSlot}>
+                              <span className="flex items-center justify-between gap-2 w-full">
+                                <span>{timeSlot}</span>
+                                <span
+                                  className={`text-[10px] font-semibold ${
+                                    slotStatus.isFull
+                                      ? "text-rose-600 dark:text-rose-400"
+                                      : slotStatus.count > 0
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                >
+                                  ({slotStatus.label})
+                                </span>
+                              </span>
+                            </SelectItem>
+                          );
+                        })}
                       </SelectContent>
                     </Select>
+                    {formData.batch_time && (
+                      selectedSlotStatus.isFull ? (
+                        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1 mt-1">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Batch is full ({selectedSlotStatus.label})</span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Spot available ({selectedSlotStatus.label})</span>
+                        </p>
+                      )
+                    )}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </div>
 
             <DialogFooter className="flex justify-between items-center sm:justify-between pt-4 mt-2 border-t border-gray-100 dark:border-[#2c3242]">
@@ -779,10 +1153,175 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
-      {/* API Data Mapped Table */}
-      <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300">
+      {viewMode === "rto" ? (
+        <div className="space-y-4">
+          {/* RTO Summary KPIs & Filter Pills */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {[
+              { id: "all", label: "All Students", count: rtoPipeline.counts?.total || 0, tone: "text-gray-900 dark:text-[#f2e9de]" },
+              { id: "today", label: "Tests Today", count: rtoPipeline.counts?.today || 0, tone: "text-[#c1552c]" },
+              { id: "upcoming", label: "Upcoming", count: rtoPipeline.counts?.upcoming || 0, tone: "text-blue-600 dark:text-blue-400" },
+              { id: "passed", label: "Passed", count: rtoPipeline.counts?.passed || 0, tone: "text-emerald-600 dark:text-emerald-400" },
+              { id: "failed", label: "Retest Needed", count: rtoPipeline.counts?.failed || 0, tone: "text-rose-600 dark:text-rose-400" },
+            ].map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => setRtoFilter(card.id)}
+                className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                  rtoFilter === card.id
+                    ? "border-[#c1552c] bg-orange-50/50 dark:bg-[#c1552c]/15 shadow-xs"
+                    : "border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#1e222d] hover:border-gray-300 dark:hover:border-[#3a3d45]"
+                }`}
+              >
+                <p className="text-xs font-medium text-gray-500 dark:text-[#8a8d96]">{t(card.label)}</p>
+                <p className={`text-xl font-bold mt-1 ${card.tone}`}>{card.count}</p>
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-gray-50/50 dark:bg-[#171a22]/50">
+                  <TableHead>{t("Student")}</TableHead>
+                  <TableHead>{t("RTO Test Schedule")}</TableHead>
+                  <TableHead>{t("Document Checklist")}</TableHead>
+                  <TableHead>{t("Test Status")}</TableHead>
+                  <TableHead className="text-right">{t("Quick Actions")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {isRtoLoading ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-8 text-gray-500">
+                      Loading RTO test pipeline...
+                    </TableCell>
+                  </TableRow>
+                ) : rtoPipeline.data.length > 0 ? (
+                  rtoPipeline.data.map((item) => {
+                    const st = item.effectiveTestStatus || "UNSCHEDULED";
+                    const docDone = item.documentStats?.completedCount || 0;
+                    const docTotal = item.documentStats?.totalCount || 4;
+                    return (
+                      <TableRow
+                        key={item.id}
+                        className="cursor-pointer hover:bg-gray-50/50 dark:hover:bg-[#252a38]/50"
+                        onClick={() => setSelectedStudent(item)}
+                      >
+                        <TableCell>
+                          <div className="font-semibold text-gray-900 dark:text-[#f2e9de] capitalize">
+                            {item.name}
+                          </div>
+                          <div className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                            {item.mobile} · {item.package_name}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {item.licenseTestDate ? (
+                            <div>
+                              <div className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                                {new Date(item.licenseTestDate).toLocaleDateString("en-GB", {
+                                  day: "2-digit",
+                                  month: "short",
+                                  year: "numeric",
+                                })}{" "}
+                                · {item.licenseTestTime || "10:00 AM"}
+                              </div>
+                              <div className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                                {item.licenseTestLocation || "RTO Driving Track"}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-gray-400">Not scheduled yet</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                              docDone === docTotal
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
+                                : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60"
+                            }`}
+                          >
+                            <FileCheck2 className="w-3.5 h-3.5" />
+                            <span>{docDone}/{docTotal} Docs</span>
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            className={`px-2.5 py-1 text-xs font-bold rounded-full border ${
+                              st === "PASSED"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60"
+                                : st === "FAILED" || st === "RETEST"
+                                ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60"
+                                : st === "SCHEDULED"
+                                ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60"
+                                : "bg-gray-100 text-gray-600 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700"
+                            }`}
+                          >
+                            {st}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setLicenseTestStudent(item)}
+                              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#c1552c]/10 hover:bg-[#c1552c]/20 text-[#c1552c] cursor-pointer"
+                            >
+                              {item.licenseTestDate ? "Reschedule" : "Schedule"}
+                            </button>
+                            {item.licenseTestDate && st !== "PASSED" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRtoStatusMutation.mutate({
+                                    studentId: item.id,
+                                    status: "PASSED",
+                                  })
+                                }
+                                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer"
+                              >
+                                Pass
+                              </button>
+                            )}
+                            {item.licenseTestDate && st !== "RETEST" && st !== "PASSED" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateRtoStatusMutation.mutate({
+                                    studentId: item.id,
+                                    status: "RETEST",
+                                  })
+                                }
+                                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 cursor-pointer"
+                              >
+                                Retest
+                              </button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center py-8 text-gray-500">
+                      No students match this RTO filter.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      ) : (
+        /* API Data Mapped Table */
+        <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300">
         <Table>
           <TableHeader>
             <TableRow className="bg-gray-50/50 dark:bg-[#171a22]/50 hover:bg-gray-50/50 dark:hover:bg-[#171a22]/50">
@@ -898,6 +1437,16 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                     <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
+                        onClick={() => setIdCardStudent(item)}
+                        title="Open Student Photo Identity Card & Share on WhatsApp"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 dark:bg-[#252a38] dark:hover:bg-[#323848] dark:text-[#f2e9de] border border-gray-200 dark:border-[#323848] transition-all cursor-pointer"
+                      >
+                        <IdCard className="w-3.5 h-3.5 text-[#c1552c]" />
+                        <span className="hidden xl:inline">ID Card</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setLicenseTestStudent(item)}
                         title={item.licenseTestDate ? `License Test: ${new Date(item.licenseTestDate).toLocaleDateString()}` : "Schedule & Send License Test Date"}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
@@ -926,6 +1475,16 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
                           </button>
                         </PopoverTrigger>
                         <PopoverContent className="w-40 p-1" align="end">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIdCardStudent(item);
+                            }}
+                            className="w-full text-left px-3 py-2 text-sm text-[#c1552c] hover:bg-orange-50 dark:hover:bg-[#c1552c]/15 rounded-md transition-colors flex items-center gap-2"
+                          >
+                            <IdCard className="w-4 h-4" />
+                            <span>Student ID Card</span>
+                          </button>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1006,6 +1565,7 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
           </div>
         </div>
       </div>
+      )}
 
       {/* License Test Notification Modal */}
       {licenseTestStudent && (
@@ -1015,9 +1575,29 @@ export function StudentsTab({ initialAction = null, onActionHandled } = {}) {
           onClose={() => setLicenseTestStudent(null)}
           onSent={() => {
             queryClient.invalidateQueries({ queryKey: ["students"] });
+            queryClient.invalidateQueries({ queryKey: ["rto-tests"] });
           }}
         />
       )}
+
+      {/* Student QR Identity Card Modal */}
+      {idCardStudent && (
+        <StudentIdCardModal
+          isOpen={Boolean(idCardStudent)}
+          student={idCardStudent}
+          onClose={() => setIdCardStudent(null)}
+        />
+      )}
+
+      {/* Verify Student QR Modal */}
+      <StudentQrVerifyModal
+        isOpen={isQrVerifyOpen}
+        onClose={() => setIsQrVerifyOpen(false)}
+        defaultMarkAttendance={false}
+        onVerified={() => {
+          queryClient.invalidateQueries({ queryKey: ["students"] });
+        }}
+      />
 
       <AlertDialog
         open={alertInfo.open}

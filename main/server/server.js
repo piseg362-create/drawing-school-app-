@@ -43,9 +43,12 @@ import calendarRoute from "../server/routes/calendar.route/calendar.route.js"
 import paymentRoute from "../server/routes/payment.route/payment.route.js"
 import backupRoute from "../server/routes/backup.route/backup.route.js"
 import dashboardRoute from "../server/routes/dashboard.route.js"
+import financeRoute from "../server/routes/finance.route.js"
+import crmRoute from "../server/routes/crm.route.js"
 import { initMessageWorker } from '../worker/messageWorker.js'
 import { initPayrollWorker } from '../worker/payrollWorker.js'
 import { initAttendanceReminderWorker } from '../worker/attendanceReminderWorker.js'
+import { initBackupWorker } from '../worker/backupWorker.js'
 import { als } from './config/database.js'
 
 export function startExpressServer() {
@@ -56,8 +59,8 @@ export function startExpressServer() {
     // Middleware
     expressApp.use(cors())
 
-    // Parse JSON request body
-    expressApp.use(express.json())
+    // Parse JSON request body (allow 10MB for Student ID card PNG uploads)
+    expressApp.use(express.json({ limit: '10mb' }))
 
     // Parse form data
     expressApp.use(express.urlencoded({ extended: true }))
@@ -96,6 +99,8 @@ export function startExpressServer() {
     expressApp.use("/api", calendarRoute)
     expressApp.use("/api/payment", paymentRoute)
     expressApp.use("/api/backup", backupRoute)
+    expressApp.use("/api/finance", financeRoute)
+    expressApp.use("/api/crm", crmRoute)
     expressApp.use("/api", dashboardRoute)
 
 
@@ -109,6 +114,7 @@ export function startExpressServer() {
     initMessageWorker();
     initPayrollWorker();
     initAttendanceReminderWorker();
+    initBackupWorker();
 
 
 

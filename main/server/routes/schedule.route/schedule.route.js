@@ -1,5 +1,9 @@
 import express from "express";
-import { getSchedules } from "../../controllers/schedule.controller/get.schedule.js";
+import {
+  assignSchedule,
+  getScheduleAvailability,
+  getSchedules,
+} from "../../controllers/schedule.controller/get.schedule.js";
 import {
   markStudentAttendance,
   getStudentAttendance,
@@ -10,6 +14,8 @@ import {
 const scheduleRoute = express.Router();
 
 scheduleRoute.get("/get-schedules", getSchedules);
+scheduleRoute.get("/schedule-availability", getScheduleAvailability);
+scheduleRoute.post("/assign-schedule", assignSchedule);
 scheduleRoute.post("/mark-student-attendance", markStudentAttendance);
 scheduleRoute.get("/get-student-attendance", getStudentAttendance);
 scheduleRoute.post("/mark-all-students-attendance", markAllStudentsAttendance);

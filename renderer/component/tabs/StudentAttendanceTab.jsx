@@ -36,7 +36,9 @@ import {
   XCircle,
   AlertCircle,
   GraduationCap,
+  IdCard,
 } from "lucide-react";
+import { StudentQrVerifyModal } from "./StudentQrVerifyModal";
 
 export function StudentAttendanceTab() {
   const { t } = useTranslation();
@@ -47,6 +49,7 @@ export function StudentAttendanceTab() {
   const [statusFilter, setStatusFilter] = useState("ALL"); // ALL, PRESENT, ABSENT, NOT_MARKED
   const [timeFilter, setTimeFilter] = useState("ALL");
   const [historyStudent, setHistoryStudent] = useState(null); // student object for history modal
+  const [isQrVerifyOpen, setIsQrVerifyOpen] = useState(false);
 
   const dateKey = format(selectedDate, "yyyy-MM-dd");
 
@@ -260,6 +263,16 @@ export function StudentAttendanceTab() {
               &gt;
             </button>
           </div>
+
+          {/* ID Card Check-In Quick Action */}
+          <button
+            type="button"
+            onClick={() => setIsQrVerifyOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-[#c1552c] hover:bg-[#a64724] text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+          >
+            <IdCard className="w-4 h-4" />
+            <span>{t("ID Card Check-In")}</span>
+          </button>
 
           {/* Mark All Present Quick Action */}
           {schedule.length > 0 && stats.notMarked > 0 && (
@@ -734,6 +747,16 @@ export function StudentAttendanceTab() {
           ) : null}
         </DialogContent>
       </Dialog>
+
+      <StudentQrVerifyModal
+        isOpen={isQrVerifyOpen}
+        onClose={() => setIsQrVerifyOpen(false)}
+        defaultMarkAttendance={true}
+        onVerified={() => {
+          queryClient.invalidateQueries({ queryKey: ["attendance-schedules", dateKey] });
+          queryClient.invalidateQueries({ queryKey: ["schedules", dateKey] });
+        }}
+      />
     </div>
   );
 }

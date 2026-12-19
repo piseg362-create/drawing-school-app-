@@ -1,5 +1,5 @@
 import path from 'path'
-import { app, ipcMain, powerSaveBlocker, net, Notification, shell } from 'electron'
+import { app, ipcMain, powerSaveBlocker, net, Notification, shell, dialog, clipboard, nativeImage } from 'electron'
 import serve from 'electron-serve'
 import { createWindow } from './helpers/create-window'
 import fs from 'fs'
@@ -31,44 +31,36 @@ function loadEnvironment() {
 }
 loadEnvironment()
 
-const isProd = process.env.NODE_ENV === 'production'
-
-const dbPath = isProd 
-  ? path.join(app.getPath('userData'), 'dev.db')
-  : path.join(process.cwd(), 'dev.db')
-
-process.env.DATABASE_PATH = dbPath
-
 // --- Express API Server ---
 import { startExpressServer } from './server/server.js'
+import {
+  ensureDatabaseFileReady,
+  resolveDatabasePath,
+  resolveDefaultBackupDir,
+} from './server/config/storagePaths.js'
 // --------------------------
+
+const isProd = process.env.NODE_ENV === 'production'
+
+const dbPath = resolveDatabasePath()
+process.env.DATABASE_PATH = dbPath
 
 // --- Database Initialization ---
 function initializeDatabase() {
   try {
-    if (isProd) {
-      const destPath = process.env.DATABASE_PATH!
-      const userDataDir = path.dirname(destPath)
-      if (!fs.existsSync(userDataDir)) {
-        fs.mkdirSync(userDataDir, { recursive: true })
-      }
-      if (!fs.existsSync(destPath)) {
-        const candidatePaths = [
+    const extraCandidates = isProd
+      ? [
           path.join(process.resourcesPath, 'dev.db'),
           path.join(process.resourcesPath, 'prod-empty.db'),
           path.join(process.resourcesPath, 'app.asar.unpacked', 'dev.db'),
           path.join(import.meta.dirname, '..', 'dev.db'),
-          path.join(import.meta.dirname, 'dev.db')
+          path.join(import.meta.dirname, 'dev.db'),
         ]
-        const srcPath = candidatePaths.find(p => fs.existsSync(p))
-        if (srcPath) {
-          fs.copyFileSync(srcPath, destPath)
-          console.log(`Database initialized from ${srcPath} to ${destPath}`)
-        } else {
-          console.warn(`Template database not found in candidate paths:`, candidatePaths)
-        }
-      }
-    }
+      : [
+          path.join(import.meta.dirname, '..', 'dev.db'),
+          path.join(import.meta.dirname, 'dev.db'),
+        ]
+    ensureDatabaseFileReady(process.env.DATABASE_PATH!, extraCandidates)
     console.log("Database initialized on startup at:", process.env.DATABASE_PATH);
   } catch (error) {
     console.error("Failed to initialize database tables:", error);
@@ -118,6 +110,12 @@ if (isProd) {
   await app.whenReady()
 
   // 1. Sync the Database First!
+  const userDataDir = app.getPath('userData')
+  process.env.USER_DATA_DIR = userDataDir
+  if (!process.env.DEFAULT_BACKUP_DIR) {
+    process.env.DEFAULT_BACKUP_DIR = resolveDefaultBackupDir()
+  }
+
   initializeDatabase()
 
   // 2. Start the background Express API Server
@@ -210,6 +208,45 @@ ipcMain.on('show-notification', (_event, data: { title?: string; body?: string }
 ipcMain.on('restart-app', () => {
   app.relaunch()
   app.quit()
+})
+
+ipcMain.handle('select-backup-folder', async () => {
+  const result = await dialog.showOpenDialog({
+    title: 'Select Safe Backup Folder',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (result.canceled || !result.filePaths?.length) {
+    return { canceled: true, path: null }
+  }
+  return { canceled: false, path: result.filePaths[0] }
+})
+
+ipcMain.handle('open-backup-folder', async (_event, folderPath?: string) => {
+  const targetDir =
+    typeof folderPath === 'string' && folderPath.trim()
+      ? path.resolve(folderPath.trim())
+      : resolveDefaultBackupDir()
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true })
+  }
+  const errorMessage = await shell.openPath(targetDir)
+  return { success: !errorMessage, path: targetDir, error: errorMessage || null }
+})
+
+ipcMain.handle('copy-image-data-url', async (_event, dataUrl: string) => {
+  try {
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      return { success: false, error: 'Missing image data' }
+    }
+    const image = nativeImage.createFromDataURL(dataUrl)
+    if (image.isEmpty()) {
+      return { success: false, error: 'Invalid image data' }
+    }
+    clipboard.writeImage(image)
+    return { success: true }
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to copy image' }
+  }
 })
 
 app.on('window-all-closed', () => {

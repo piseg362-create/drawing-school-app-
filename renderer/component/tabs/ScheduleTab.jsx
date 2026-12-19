@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchApi } from "@/lib/api";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +9,33 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "../../components/ui/popover";
-import { ChevronDown, Check, X, User, Car, Calendar as CalendarIcon } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  ChevronDown,
+  Check,
+  X,
+  User,
+  Car,
+  Calendar as CalendarIcon,
+  LayoutGrid,
+  List,
+  AlertTriangle,
+  CheckCircle2,
+  Plus,
+} from "lucide-react";
 
 const STATUS_STYLES = {
   Upcoming:
@@ -28,10 +54,27 @@ const DEFAULT_STATUS_STYLE =
 const getStatusStyle = (status) =>
   STATUS_STYLES[status] || DEFAULT_STATUS_STYLE;
 
-export function ScheduleTab() {
+export function ScheduleTab({ initialAction = null, onActionHandled } = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [viewMode, setViewMode] = useState("timeline");
+
+  useEffect(() => {
+    if (!initialAction) return;
+    if (initialAction === "slot-grid") {
+      setViewMode("grid");
+      onActionHandled?.();
+    }
+  }, [initialAction, onActionHandled]);
+  const [isAssignOpen, setIsAssignOpen] = useState(false);
+  const [assignForm, setAssignForm] = useState({
+    studentId: "",
+    carId: "",
+    instructorId: "",
+    batchTime: "09:00 AM - 10:00 AM",
+    duration: "1h",
+  });
 
   const dateKey = format(selectedDate, "yyyy-MM-dd");
 
@@ -46,6 +89,85 @@ export function ScheduleTab() {
       return [];
     },
   });
+
+  const { data: availability = { cars: [], instructors: [], students: [], slots: [] }, isLoading: loadingAvailability } = useQuery({
+    queryKey: ["schedule-availability", dateKey],
+    queryFn: async () => {
+      const res = await fetchApi(`/schedule-availability?date=${dateKey}`);
+      const data = await res.json();
+      if (data?.status && data?.data) {
+        return data.data;
+      }
+      return { cars: [], instructors: [], students: [], slots: [] };
+    },
+  });
+
+  const slotCapacity = availability.capacity || 5;
+
+  const assignSlotStatus = useMemo(() => {
+    if (!assignForm.batchTime) return { conflicts: [], carCount: 0, instCount: 0 };
+    const slotInfo = (availability.slots || []).find(
+      (s) => s.batchTime === assignForm.batchTime
+    );
+    if (!slotInfo) return { conflicts: [], carCount: 0, instCount: 0 };
+    const cap = slotInfo.capacity || slotCapacity;
+    const conflicts = [];
+    const carList = (assignForm.carId ? slotInfo.carBookings?.[assignForm.carId] : []) || [];
+    const otherCarBookings = carList.filter((b) => b.studentId !== assignForm.studentId);
+    if (otherCarBookings.length >= cap) {
+      conflicts.push(`Vehicle batch is full (${otherCarBookings.length}/${cap} students)`);
+    }
+    const instList =
+      (assignForm.instructorId ? slotInfo.instructorBookings?.[assignForm.instructorId] : []) || [];
+    const otherInstBookings = instList.filter((b) => b.studentId !== assignForm.studentId);
+    if (otherInstBookings.length >= cap) {
+      conflicts.push(`Instructor batch is full (${otherInstBookings.length}/${cap} students)`);
+    }
+    return {
+      conflicts,
+      carCount: otherCarBookings.length,
+      instCount: otherInstBookings.length,
+      capacity: cap,
+    };
+  }, [availability.slots, assignForm, slotCapacity]);
+
+  const assignSlotConflicts = assignSlotStatus.conflicts;
+
+  const assignScheduleMutation = useMutation({
+    mutationFn: async (payload) => {
+      const res = await fetchApi("/assign-schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.status) {
+        throw new Error(data.message || "Failed to save schedule");
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast.success(data.message || "Lesson schedule saved!");
+      setIsAssignOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["schedules"] });
+      queryClient.invalidateQueries({ queryKey: ["schedule-availability"] });
+      queryClient.invalidateQueries({ queryKey: ["students"] });
+    },
+    onError: (err) => {
+      toast.error(err.message || "Schedule conflict detected");
+    },
+  });
+
+  const openAssignModal = (preset = {}) => {
+    setAssignForm({
+      studentId: preset.studentId || availability.students?.[0]?.id || "",
+      carId: preset.carId || availability.cars?.[0]?.id || "",
+      instructorId: preset.instructorId || availability.instructors?.[0]?.id || "",
+      batchTime: preset.batchTime || "09:00 AM - 10:00 AM",
+      duration: preset.duration || "1h",
+    });
+    setIsAssignOpen(true);
+  };
 
   const markAttendanceMutation = useMutation({
     mutationFn: async ({ studentId, status, studentName }) => {
@@ -195,13 +317,176 @@ export function ScheduleTab() {
           )}
         </div>
 
-        <button className="bg-[#c1552c] hover:bg-[#a64724] text-white font-medium rounded-lg px-5 py-2 transition-colors duration-200 shadow-md shadow-[#c1552c]/20 flex items-center space-x-2">
-          <span>+ Schedule Lesson</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* View Mode Toggle */}
+          <div className="inline-flex rounded-lg border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("timeline")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                viewMode === "timeline"
+                  ? "bg-white dark:bg-[#1e222d] text-[#c1552c] shadow-xs"
+                  : "text-gray-600 dark:text-[#8a8d96] hover:text-gray-900 dark:hover:text-[#f2e9de]"
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>{t("Timeline")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("grid")}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                viewMode === "grid"
+                  ? "bg-white dark:bg-[#1e222d] text-[#c1552c] shadow-xs"
+                  : "text-gray-600 dark:text-[#8a8d96] hover:text-gray-900 dark:hover:text-[#f2e9de]"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>{t("Slot Grid")}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openAssignModal()}
+            className="bg-[#c1552c] hover:bg-[#a64724] text-white font-medium rounded-lg px-4 py-2 text-sm transition-colors duration-200 shadow-md shadow-[#c1552c]/20 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t("Schedule Lesson")}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Agenda Timeline */}
-      <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300 p-6">
+      {/* Slot Availability Grid View (Vehicle x Time Slot) */}
+      {viewMode === "grid" ? (
+        <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300">
+          <div className="px-5 py-4 border-b border-gray-200 dark:border-[#2c3242] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de]">
+                {t("Vehicle Slot Availability Matrix")} ({slotCapacity} {t("students / batch")})
+              </h3>
+              <p className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                {t("Each batch holds up to")} {slotCapacity} {t("students. Click any open slot to add a student.")}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/20 border border-emerald-500/60" />
+                {t("Open Spots")}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-medium">
+                <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/20 border border-amber-500/60" />
+                {t("Partial")}
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-300 font-medium">
+                <span className="w-2.5 h-2.5 rounded-sm bg-rose-500/20 border border-rose-500/60" />
+                {t("Full")}
+              </span>
+            </div>
+          </div>
+
+          {loadingAvailability ? (
+            <div className="p-8 text-center text-sm text-gray-500">Loading slot availability...</div>
+          ) : availability.cars.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-500">
+              Add a vehicle in the Vehicles tab to view slot availability.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-gray-50 dark:bg-[#171a22] border-b border-gray-200 dark:border-[#2c3242]">
+                    <th className="px-4 py-3 text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-[#8a8d96] whitespace-nowrap sticky left-0 bg-gray-50 dark:bg-[#171a22] z-10">
+                      {t("Time Slot")}
+                    </th>
+                    {availability.cars.map((car) => (
+                      <th
+                        key={car.id}
+                        className="px-3 py-3 text-xs font-bold text-gray-800 dark:text-[#f2e9de] min-w-[180px]"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <Car className="w-3.5 h-3.5 text-[#c1552c] shrink-0" />
+                          <span className="truncate">{car.name}</span>
+                        </div>
+                        <div className="text-[10px] font-medium text-gray-400 dark:text-[#8a8d96]">
+                          {car.car_Number} · {car.transmission}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-[#2c3242]">
+                  {availability.slots.map((slot) => (
+                    <tr key={slot.batchTime} className="hover:bg-gray-50/60 dark:hover:bg-[#171a22]/40">
+                      <td className="px-4 py-2.5 text-xs font-semibold text-gray-800 dark:text-[#f2e9de] whitespace-nowrap sticky left-0 bg-white dark:bg-[#1e222d] border-r border-gray-100 dark:border-[#2c3242]">
+                        {slot.batchTime}
+                      </td>
+                      {availability.cars.map((car) => {
+                        const bookings = slot.carBookings?.[car.id] || [];
+                        const cap = slot.capacity || slotCapacity;
+                        const isFull = bookings.length >= cap;
+                        const remaining = Math.max(0, cap - bookings.length);
+                        return (
+                          <td key={car.id} className="px-3 py-2 align-top">
+                            <div className="space-y-1.5">
+                              {bookings.length > 0 && (
+                                <div className="rounded-lg border border-[#c1552c]/25 bg-orange-50/50 dark:bg-[#c1552c]/10 px-2.5 py-1.5 space-y-1">
+                                  <div className="flex items-center justify-between text-[10px] font-bold">
+                                    <span className={isFull ? "text-rose-600 dark:text-rose-400" : "text-[#c1552c]"}>
+                                      {bookings.length}/{cap} {isFull ? "FULL" : "BOOKED"}
+                                    </span>
+                                    {!isFull && (
+                                      <span className="text-emerald-600 dark:text-emerald-400">
+                                        {remaining} left
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {bookings.map((b) => (
+                                      <span
+                                        key={b.studentId}
+                                        title={`${b.studentName} · ${b.instructorName || "Instructor"}`}
+                                        className="inline-block max-w-[140px] truncate px-1.5 py-0.5 rounded bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#3a3d45] text-[10px] font-semibold text-gray-800 dark:text-[#f2e9de]"
+                                      >
+                                        {b.studentName}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {!isFull && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openAssignModal({
+                                      carId: car.id,
+                                      batchTime: slot.batchTime,
+                                    })
+                                  }
+                                  className="w-full rounded-lg border border-dashed border-emerald-300 dark:border-emerald-800/60 bg-emerald-50/40 hover:bg-emerald-100/70 dark:bg-emerald-950/20 dark:hover:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2 py-1.5 text-[11px] font-medium transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>
+                                    {bookings.length === 0
+                                      ? `${t("Free")} · ${cap} ${t("spots")}`
+                                      : `+ ${t("Add")} (${remaining} ${t("left")})`}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Agenda Timeline */
+        <div className="bg-white dark:bg-[#1e222d] rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm overflow-hidden transition-colors duration-300 p-6">
         <div className="relative border-l-2 border-gray-100 dark:border-[#2c3242] ml-4 space-y-8 pb-4">
           {loading ? (
             <div className="text-gray-500 py-8 text-center w-full">
@@ -467,6 +752,159 @@ export function ScheduleTab() {
             )}
         </div>
       </div>
+      )}
+
+      {/* Assign / Reassign Lesson Modal with Conflict Detection */}
+      <Dialog open={isAssignOpen} onOpenChange={setIsAssignOpen}>
+        <DialogContent className="sm:max-w-[460px] bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242]">
+          <DialogHeader>
+            <DialogTitle className="text-gray-900 dark:text-[#f2e9de]">
+              {t("Schedule / Reassign Lesson Slot")}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-gray-700 dark:text-[#cfd3da]">
+                {t("Student")}
+              </label>
+              <Select
+                value={assignForm.studentId}
+                onValueChange={(val) => {
+                  const found = (availability.students || []).find((s) => s.id === val);
+                  setAssignForm((prev) => ({
+                    ...prev,
+                    studentId: val,
+                    carId: found?.Assigned_car_id || prev.carId,
+                    instructorId: found?.Assigned_Instructor || prev.instructorId,
+                  }));
+                }}
+              >
+                <SelectTrigger className="w-full bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#3a3d45]">
+                  <SelectValue placeholder="Select active student" />
+                </SelectTrigger>
+                <SelectContent className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] max-h-60">
+                  {(availability.students || []).map((st) => (
+                    <SelectItem key={st.id} value={st.id}>
+                      {st.name} ({st.mobile})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700 dark:text-[#cfd3da]">
+                  {t("Vehicle")}
+                </label>
+                <Select
+                  value={assignForm.carId}
+                  onValueChange={(val) => setAssignForm((prev) => ({ ...prev, carId: val }))}
+                >
+                  <SelectTrigger className="w-full bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#3a3d45]">
+                    <SelectValue placeholder="Select vehicle" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242]">
+                    {(availability.cars || []).map((c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name} ({c.car_Number})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-gray-700 dark:text-[#cfd3da]">
+                  {t("Instructor")}
+                </label>
+                <Select
+                  value={assignForm.instructorId}
+                  onValueChange={(val) => setAssignForm((prev) => ({ ...prev, instructorId: val }))}
+                >
+                  <SelectTrigger className="w-full bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#3a3d45]">
+                    <SelectValue placeholder="Select instructor" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242]">
+                    {(availability.instructors || []).map((inst) => (
+                      <SelectItem key={inst.id} value={inst.id}>
+                        {inst.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-gray-700 dark:text-[#cfd3da]">
+                {t("Batch Time Slot")}
+              </label>
+              <Select
+                value={assignForm.batchTime}
+                onValueChange={(val) => setAssignForm((prev) => ({ ...prev, batchTime: val }))}
+              >
+                <SelectTrigger className="w-full bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#3a3d45]">
+                  <SelectValue placeholder="Select time slot" />
+                </SelectTrigger>
+                <SelectContent className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] max-h-60">
+                  {(availability.slots || []).map((s) => (
+                    <SelectItem key={s.batchTime} value={s.batchTime}>
+                      {s.batchTime}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Live Conflict / Availability Status */}
+            {assignSlotConflicts.length > 0 ? (
+              <div className="rounded-lg border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/30 p-3 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+                <div className="flex items-center gap-1.5 font-bold">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{t("Batch Capacity Reached")}</span>
+                </div>
+                {assignSlotConflicts.map((msg, idx) => (
+                  <p key={idx}>{msg}</p>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/30 p-2.5 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 font-medium">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {assignSlotStatus.carCount > 0 || assignSlotStatus.instCount > 0
+                    ? `Spot available (${Math.max(assignSlotStatus.carCount, assignSlotStatus.instCount)}/${assignSlotStatus.capacity || slotCapacity} booked in this batch)`
+                    : `All ${assignSlotStatus.capacity || slotCapacity} spots available in this batch`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setIsAssignOpen(false)}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-gray-300 dark:border-[#3a3d45] text-gray-700 dark:text-[#cfd3da] hover:bg-gray-50 dark:hover:bg-[#232734] cursor-pointer"
+            >
+              {t("Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={
+                !assignForm.studentId ||
+                !assignForm.batchTime ||
+                assignSlotConflicts.length > 0 ||
+                assignScheduleMutation.isPending
+              }
+              onClick={() => assignScheduleMutation.mutate(assignForm)}
+              className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#c1552c] hover:bg-[#a64724] text-white disabled:opacity-50 cursor-pointer"
+            >
+              {assignScheduleMutation.isPending ? t("Saving...") : t("Confirm Slot")}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

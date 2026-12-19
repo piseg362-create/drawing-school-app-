@@ -22,3 +22,11 @@ next-env.d.ts
 *.crt
 *.key
 *.pem
+
+# database temp files & local backups
+*.db-wal
+*.db-shm
+*.db-journal
+*.db.tmp
+backups/
+backup-settings.json

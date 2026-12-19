@@ -30,9 +30,15 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Check,
   X,
   Calendar as CalendarIcon,
+  CalendarPlus,
   Clock,
   User,
   Car,
@@ -81,6 +87,19 @@ export function EmployeeAttendanceTab() {
   const [historyMonth, setHistoryMonth] = useState(format(new Date(), "yyyy-MM"));
   const [selectedPayrollEmployee, setSelectedPayrollEmployee] = useState(null);
   const [extraPaymentEmployee, setExtraPaymentEmployee] = useState(null);
+  const [activeCellKey, setActiveCellKey] = useState(null);
+
+  const [missedModal, setMissedModal] = useState({
+    open: false,
+    instructorId: "",
+    dateMode: "single", // "single" | "range"
+    singleDate: format(subDays(new Date(), 1), "yyyy-MM-dd"),
+    startDate: format(subDays(new Date(), 3), "yyyy-MM-dd"),
+    endDate: format(subDays(new Date(), 1), "yyyy-MM-dd"),
+    status: "PRESENT",
+    note: "Missed attendance added",
+    overwriteExisting: false,
+  });
 
   const [noteModal, setNoteModal] = useState({
     open: false,
@@ -111,7 +130,7 @@ export function EmployeeAttendanceTab() {
       }
       return { data: [], stats: {} };
     },
-    enabled: viewMode === "daily",
+    enabled: viewMode === "daily" || missedModal.open,
   });
 
   // 2. Fetch Monthly Matrix Attendance
@@ -149,44 +168,65 @@ export function EmployeeAttendanceTab() {
 
   // 4. Mark Single Employee Attendance Mutation
   const markAttendanceMutation = useMutation({
-    mutationFn: async ({ instructorId, status, employeeName, note }) => {
+    mutationFn: async ({ instructorId, status, employeeName, note, date: customDate }) => {
+      const targetDate = customDate || dateKey;
       const res = await fetchApi("/mark-employee-attendance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           instructorId,
-          date: dateKey,
+          date: targetDate,
           status,
           note,
         }),
       });
       const data = await res.json();
       if (!data.status) throw new Error(data.message || "Failed to mark attendance");
-      return { data, employeeName, status };
+      return { data, employeeName, status, targetDate };
     },
-    onSuccess: ({ employeeName, status }) => {
-      queryClient.invalidateQueries({ queryKey: ["employee-attendance", dateKey] });
-      queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix", monthKey] });
-      if (historyEmployee) {
-        queryClient.invalidateQueries({
-          queryKey: ["employee-attendance-summary", historyEmployee.id],
-        });
-      }
+    onSuccess: ({ employeeName, status, targetDate }) => {
+      queryClient.invalidateQueries({ queryKey: ["employee-attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-attendance-summary"] });
 
       if (status === "PRESENT") {
-        toast.success(`✓ Marked Present: ${employeeName}`);
+        toast.success(`✓ Marked Present (${targetDate}): ${employeeName}`);
       } else if (status === "ABSENT") {
-        toast.error(`✗ Marked Absent: ${employeeName}`);
+        toast.error(`✗ Marked Absent (${targetDate}): ${employeeName}`);
       } else if (status === "HALF_DAY") {
-        toast.warning(`⏳ Marked Half Day: ${employeeName}`);
+        toast.warning(`⏳ Marked Half Day (${targetDate}): ${employeeName}`);
       } else if (status === "LEAVE") {
-        toast.info(`🏖️ Marked Leave: ${employeeName}`);
+        toast.info(`🏖️ Marked Leave (${targetDate}): ${employeeName}`);
       } else {
-        toast.info(`Attendance reset for ${employeeName}`);
+        toast.info(`Attendance cleared (${targetDate}) for ${employeeName}`);
       }
     },
     onError: (err) => {
       toast.error(err.message || "Failed to update employee attendance");
+    },
+  });
+
+  // 4b. Add Missed / Backdated Attendance Mutation (single past date or range)
+  const markMissedMutation = useMutation({
+    mutationFn: async (payload) => {
+      const res = await fetchApi("/mark-missed-employee-attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!data.status) throw new Error(data.message || "Failed to add missed attendance");
+      return data;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["employee-attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-attendance-summary"] });
+      toast.success(data.message || "Missed attendance saved!");
+      setMissedModal((prev) => ({ ...prev, open: false }));
+    },
+    onError: (err) => {
+      toast.error(err.message || "Failed to add missed attendance");
     },
   });
 
@@ -207,14 +247,33 @@ export function EmployeeAttendanceTab() {
       return data;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["employee-attendance", dateKey] });
-      queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix", monthKey] });
+      queryClient.invalidateQueries({ queryKey: ["employee-attendance"] });
+      queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix"] });
       toast.success(data.message || "All staff marked Present!");
     },
     onError: (err) => {
       toast.error(err.message || "Failed to mark all staff present");
     },
   });
+
+  const openMissedAttendanceModal = (preselectedInstructorId = "") => {
+    const defaultStaffList =
+      dailyEmployees.length > 0 ? dailyEmployees : monthlyData.data?.instructors || [];
+    const fallbackId = preselectedInstructorId || defaultStaffList[0]?.id || "";
+    const suggestedPastDate =
+      dateKey !== format(new Date(), "yyyy-MM-dd")
+        ? dateKey
+        : format(subDays(new Date(), 1), "yyyy-MM-dd");
+
+    setMissedModal((prev) => ({
+      ...prev,
+      open: true,
+      instructorId: fallbackId,
+      singleDate: suggestedPastDate,
+      endDate: suggestedPastDate,
+      startDate: format(subDays(new Date(suggestedPastDate + "T00:00:00"), 2), "yyyy-MM-dd"),
+    }));
+  };
 
   // Filtered employees for daily list
   const dailyEmployees = dailyData.data || [];
@@ -524,10 +583,33 @@ export function EmployeeAttendanceTab() {
             >
               &gt;
             </button>
+            <div className="h-4 w-px bg-gray-300 dark:bg-[#3a3d45] mx-2" />
+            <input
+              type="date"
+              value={dateKey}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setSelectedDate(new Date(`${e.target.value}T00:00:00`));
+                }
+              }}
+              aria-label="Jump to date"
+              title={t("Jump directly to any past or missed date")}
+              className="bg-transparent text-xs font-medium text-gray-600 dark:text-gray-300 focus:outline-hidden cursor-pointer"
+            />
           </div>
 
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openMissedAttendanceModal()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#c1552c] hover:bg-[#a84723] text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
+              title={t("Backfill missed past attendance for an instructor")}
+            >
+              <CalendarPlus className="w-4 h-4" />
+              <span>{t("Add Missed Attendance")}</span>
+            </button>
+
             <button
               type="button"
               disabled={dailyEmployees.length === 0 || markAllMutation.isPending}
@@ -592,8 +674,19 @@ export function EmployeeAttendanceTab() {
             </button>
           </div>
 
-          {/* Export Monthly */}
-          <div className="flex items-center gap-2">
+          {/* Monthly Actions & Export */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-gray-500 dark:text-gray-400 hidden lg:inline mr-1">
+              {t("Tip: Click any day cell below to mark or fix missed attendance")}
+            </span>
+            <button
+              type="button"
+              onClick={() => openMissedAttendanceModal()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#c1552c] hover:bg-[#a84723] text-white rounded-xl text-xs font-semibold shadow-xs transition-colors"
+            >
+              <CalendarPlus className="w-4 h-4" />
+              <span>{t("Add Missed Attendance")}</span>
+            </button>
             <button
               type="button"
               onClick={exportMonthlyPDF}
@@ -1149,13 +1242,83 @@ export function EmployeeAttendanceTab() {
                               cellTitle = `Day ${dayNum}: On Leave${dayData.note ? ` (${dayData.note})` : ""}`;
                             }
 
+                            const cellKey = `${inst.id}-${dayNum}`;
+                            const cellDateStr = `${monthKey}-${String(dayNum).padStart(2, "0")}`;
+
                             return (
                               <td
                                 key={dayNum}
-                                title={cellTitle}
-                                className={`p-1 border-r border-gray-100 dark:border-[#2c3242]/40 text-[11px] ${bg}`}
+                                title={`${cellTitle} — Click to edit`}
+                                className={`p-0 border-r border-gray-100 dark:border-[#2c3242]/40 text-[11px] ${bg}`}
                               >
-                                {text}
+                                <Popover
+                                  open={activeCellKey === cellKey}
+                                  onOpenChange={(isOpen) =>
+                                    setActiveCellKey(isOpen ? cellKey : null)
+                                  }
+                                >
+                                  <PopoverTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="w-full h-full min-h-[28px] px-1 flex items-center justify-center hover:ring-1 hover:ring-inset hover:ring-[#c1552c] transition-all cursor-pointer"
+                                    >
+                                      {text}
+                                    </button>
+                                  </PopoverTrigger>
+                                  <PopoverContent className="w-48 p-2.5 bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] shadow-lg rounded-xl z-50">
+                                    <div className="text-[11px] font-bold text-gray-800 dark:text-white mb-2 pb-1.5 border-b border-gray-100 dark:border-[#2c3242]">
+                                      <span className="capitalize truncate block">{inst.name}</span>
+                                      <span className="text-[10px] font-normal text-gray-500">
+                                        {cellDateStr}
+                                      </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      {[
+                                        { code: "PRESENT", label: "Present (P)", cls: "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300" },
+                                        { code: "ABSENT", label: "Absent (A)", cls: "bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300" },
+                                        { code: "HALF_DAY", label: "Half (H)", cls: "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300" },
+                                        { code: "LEAVE", label: "Leave (L)", cls: "bg-purple-50 text-purple-700 hover:bg-purple-100 dark:bg-purple-950/40 dark:text-purple-300" },
+                                      ].map((opt) => (
+                                        <button
+                                          key={opt.code}
+                                          type="button"
+                                          onClick={() => {
+                                            markAttendanceMutation.mutate({
+                                              instructorId: inst.id,
+                                              employeeName: inst.name,
+                                              status: opt.code,
+                                              date: cellDateStr,
+                                              note: status ? undefined : "Missed attendance added",
+                                            });
+                                            setActiveCellKey(null);
+                                          }}
+                                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${opt.cls} ${
+                                            status === opt.code ? "ring-2 ring-offset-1 ring-[#c1552c]" : ""
+                                          }`}
+                                        >
+                                          {t(opt.label)}
+                                        </button>
+                                      ))}
+                                    </div>
+                                    {status && status !== "NOT_TAKEN" && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          markAttendanceMutation.mutate({
+                                            instructorId: inst.id,
+                                            employeeName: inst.name,
+                                            status: "NOT_TAKEN",
+                                            date: cellDateStr,
+                                          });
+                                          setActiveCellKey(null);
+                                        }}
+                                        className="mt-1.5 w-full px-2 py-1 rounded-lg text-[11px] font-semibold text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                                      >
+                                        {t("Clear Entry (-)")}
+                                      </button>
+                                    )}
+                                  </PopoverContent>
+                                </Popover>
                               </td>
                             );
                           }
@@ -1361,15 +1524,29 @@ export function EmployeeAttendanceTab() {
                 </div>
               </div>
 
-              {/* Month selector for individual employee */}
-              <div className="flex justify-between items-center bg-gray-50 dark:bg-[#151922] p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242]">
-                <span className="text-xs text-gray-500 font-medium">{t("Filter Month:")}</span>
-                <input
-                  type="month"
-                  value={historyMonth}
-                  onChange={(e) => setHistoryMonth(e.target.value)}
-                  className="text-xs bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-lg px-2.5 py-1 text-gray-800 dark:text-gray-200 focus:outline-hidden"
-                />
+              {/* Month selector & backfill shortcut */}
+              <div className="flex flex-wrap justify-between items-center gap-2 bg-gray-50 dark:bg-[#151922] p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242]">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-gray-500 font-medium">{t("Filter Month:")}</span>
+                  <input
+                    type="month"
+                    value={historyMonth}
+                    onChange={(e) => setHistoryMonth(e.target.value)}
+                    className="text-xs bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-lg px-2.5 py-1 text-gray-800 dark:text-gray-200 focus:outline-hidden"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = historyEmployee?.id;
+                    setHistoryEmployee(null);
+                    openMissedAttendanceModal(targetId);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#c1552c] hover:bg-[#a84723] text-white text-[11px] font-semibold transition-colors"
+                >
+                  <CalendarPlus className="w-3.5 h-3.5" />
+                  <span>{t("Add Missed Days")}</span>
+                </button>
               </div>
 
               {/* Log History List */}
@@ -1426,6 +1603,218 @@ export function EmployeeAttendanceTab() {
           queryClient.invalidateQueries({ queryKey: ["employee-monthly-matrix", monthKey] });
         }}
       />
+
+      {/* 10. Add Missed / Backdated Instructor Attendance Modal */}
+      <Dialog
+        open={missedModal.open}
+        onOpenChange={(open) => setMissedModal((prev) => ({ ...prev, open }))}
+      >
+        <DialogContent className="sm:max-w-md bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242]">
+          <DialogHeader>
+            <DialogTitle className="text-gray-900 dark:text-white flex items-center gap-2">
+              <CalendarPlus className="w-5 h-5 text-[#c1552c]" />
+              <span>{t("Add Missed Instructor Attendance")}</span>
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {t("Backfill attendance for a missed day or range. Monthly Salary & Payroll totals update automatically.")}
+            </p>
+
+            {/* Staff Member Picker */}
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                {t("Instructor / Staff Member")}
+              </label>
+              <select
+                value={missedModal.instructorId}
+                onChange={(e) =>
+                  setMissedModal((prev) => ({ ...prev, instructorId: e.target.value }))
+                }
+                className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+              >
+                <option value="">{t("Select Instructor / Staff...")}</option>
+                {(dailyEmployees.length > 0
+                  ? dailyEmployees
+                  : monthlyData.data?.instructors || []
+                ).map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} ({emp.jobType === "RECEPTION" ? t("Reception") : t("Instructor")})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Single Day vs Date Range Toggle */}
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1.5">
+                {t("Missed Period")}
+              </label>
+              <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 dark:bg-[#151922] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setMissedModal((prev) => ({ ...prev, dateMode: "single" }))}
+                  className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    missedModal.dateMode === "single"
+                      ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-xs"
+                      : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+                  }`}
+                >
+                  {t("Single Missed Day")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMissedModal((prev) => ({ ...prev, dateMode: "range" }))}
+                  className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    missedModal.dateMode === "range"
+                      ? "bg-white dark:bg-[#2c3242] text-gray-900 dark:text-white shadow-xs"
+                      : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+                  }`}
+                >
+                  {t("Multiple Days (Range)")}
+                </button>
+              </div>
+            </div>
+
+            {/* Date Inputs */}
+            {missedModal.dateMode === "single" ? (
+              <div>
+                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                  {t("Missed Date")}
+                </label>
+                <input
+                  type="date"
+                  value={missedModal.singleDate}
+                  onChange={(e) =>
+                    setMissedModal((prev) => ({ ...prev, singleDate: e.target.value }))
+                  }
+                  className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                    {t("From Date")}
+                  </label>
+                  <input
+                    type="date"
+                    value={missedModal.startDate}
+                    onChange={(e) =>
+                      setMissedModal((prev) => ({ ...prev, startDate: e.target.value }))
+                    }
+                    className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                    {t("To Date")}
+                  </label>
+                  <input
+                    type="date"
+                    value={missedModal.endDate}
+                    onChange={(e) =>
+                      setMissedModal((prev) => ({ ...prev, endDate: e.target.value }))
+                    }
+                    className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Status Picker */}
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                {t("Attendance Status")}
+              </label>
+              <select
+                value={missedModal.status}
+                onChange={(e) =>
+                  setMissedModal((prev) => ({ ...prev, status: e.target.value }))
+                }
+                className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+              >
+                <option value="PRESENT">{t("Present")}</option>
+                <option value="HALF_DAY">{t("Half Day")}</option>
+                <option value="LEAVE">{t("On Leave")}</option>
+                <option value="ABSENT">{t("Absent")}</option>
+              </select>
+            </div>
+
+            {/* Overwrite Checkbox (for range safety) */}
+            {missedModal.dateMode === "range" && (
+              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={missedModal.overwriteExisting}
+                  onChange={(e) =>
+                    setMissedModal((prev) => ({
+                      ...prev,
+                      overwriteExisting: e.target.checked,
+                    }))
+                  }
+                  className="rounded border-gray-300 text-[#c1552c] focus:ring-[#c1552c]"
+                />
+                <span>{t("Overwrite days that already have attendance marked")}</span>
+              </label>
+            )}
+
+            {/* Reason / Note */}
+            <div>
+              <label className="text-xs font-semibold text-gray-700 dark:text-gray-300 block mb-1">
+                {t("Note / Reason (Optional)")}
+              </label>
+              <input
+                type="text"
+                value={missedModal.note}
+                onChange={(e) =>
+                  setMissedModal((prev) => ({ ...prev, note: e.target.value }))
+                }
+                placeholder={t("e.g., Forgot to mark, Field training session...")}
+                className="w-full text-xs p-2.5 rounded-xl border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#151922] text-gray-900 dark:text-white focus:outline-hidden"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <button
+              type="button"
+              onClick={() => setMissedModal((prev) => ({ ...prev, open: false }))}
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-gray-200 dark:border-[#2c3242] text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+            >
+              {t("Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={markMissedMutation.isPending || !missedModal.instructorId}
+              onClick={() => {
+                const startDate =
+                  missedModal.dateMode === "single"
+                    ? missedModal.singleDate
+                    : missedModal.startDate;
+                const endDate =
+                  missedModal.dateMode === "single"
+                    ? missedModal.singleDate
+                    : missedModal.endDate;
+
+                markMissedMutation.mutate({
+                  instructorId: missedModal.instructorId,
+                  startDate,
+                  endDate,
+                  status: missedModal.status,
+                  note: missedModal.note,
+                  overwriteExisting:
+                    missedModal.dateMode === "single" ? true : missedModal.overwriteExisting,
+                });
+              }}
+              className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#c1552c] hover:bg-[#a84723] text-white transition-colors disabled:opacity-50"
+            >
+              {markMissedMutation.isPending ? t("Saving...") : t("Save Missed Attendance")}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

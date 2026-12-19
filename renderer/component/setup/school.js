@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { TimePicker } from "@/components/ui/time-picker";
 import { fetchApi } from "@/lib/api";
 
 
@@ -160,26 +161,22 @@ const School = ({ onComplete }) => {
           <Label htmlFor="school-start-time" className="text-gray-900 dark:text-[#f2e9de]">
             Work Start Time
           </Label>
-          <Input
+          <TimePicker
             id="school-start-time"
-            name="workingStartTime"
-            type="time"
             value={formData.workingStartTime}
-            onChange={handleChange}
-            className="bg-white dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242]"
+            onChange={(val) => setFormData((prev) => ({ ...prev, workingStartTime: val }))}
+            className="bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#2c3242]"
           />
         </div>
         <div className="space-y-2">
           <Label htmlFor="school-end-time" className="text-gray-900 dark:text-[#f2e9de]">
             Work Closing Time
           </Label>
-          <Input
+          <TimePicker
             id="school-end-time"
-            name="workingEndTime"
-            type="time"
             value={formData.workingEndTime}
-            onChange={handleChange}
-            className="bg-white dark:bg-[#171a22] border border-gray-300 dark:border-[#2c3242]"
+            onChange={(val) => setFormData((prev) => ({ ...prev, workingEndTime: val }))}
+            className="bg-white dark:bg-[#171a22] border-gray-300 dark:border-[#2c3242]"
           />
         </div>
       </div>

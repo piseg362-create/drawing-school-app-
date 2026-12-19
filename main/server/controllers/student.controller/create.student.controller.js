@@ -1,6 +1,13 @@
 import prisma, { als } from "../../config/database.js";
 import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
 import { wakeMessageWorker } from "../../../worker/messageWorker.js";
+import { checkSlotConflicts } from "../../services/scheduleService.js";
+import { recordStudentPayment } from "../../services/financeService.js";
+import {
+  computeDiscountSummary,
+  markEnquiryConverted,
+  saveStudentReferralRecord,
+} from "../../services/crmService.js";
 
 export async function createStudent(req, res) {
   try {
@@ -66,8 +73,23 @@ export async function createStudent(req, res) {
       });
     }
 
-    // Package price & Amount paid
-    const packagePrice = Number(findPackage.price);
+    // Package price, optional discount & Amount paid
+    const rawPackagePrice = Number(findPackage.price);
+    let discountSummary;
+    try {
+      discountSummary = computeDiscountSummary({
+        packagePrice: rawPackagePrice,
+        discountType: req.body.discountType || "NONE",
+        discountValue: req.body.discountValue || 0,
+      });
+    } catch (discErr) {
+      return res.status(400).json({
+        status: false,
+        message: discErr.message || "Invalid discount parameters",
+      });
+    }
+
+    const packagePrice = Math.round(discountSummary.finalAmount);
     const amountPaid = Number(Amount_paid);
 
     // Validate payment
@@ -81,7 +103,9 @@ export async function createStudent(req, res) {
     if (amountPaid > packagePrice) {
       return res.status(400).json({
         status: false,
-        message: "Amount paid cannot be greater than package price",
+        message: discountSummary.discountAmount > 0
+          ? `Amount paid (₹${amountPaid}) cannot exceed discounted total (₹${packagePrice})`
+          : "Amount paid cannot be greater than package price",
       });
     }
 
@@ -107,6 +131,25 @@ export async function createStudent(req, res) {
     Course_End_Date.setDate(
       Course_End_Date.getDate() + Number(findPackage.duration)
     );
+
+    // Double-booking guard for assigned vehicle / instructor at the selected batch time
+    if (batch_time && req.body.allowConflictOverride !== true) {
+      const conflicts = await checkSlotConflicts({
+        batchTime: batch_time,
+        carId: Assigned_car_id || null,
+        instructorId: instructorId || null,
+        startDate: Course_Start_date,
+        endDate: Course_End_Date,
+      });
+
+      if (conflicts.hasConflict) {
+        return res.status(409).json({
+          status: false,
+          message: conflicts.message || "Selected vehicle or instructor is already booked for this batch time.",
+          conflicts,
+        });
+      }
+    }
 
     // Fetch Instructor to get the name for the WhatsApp template
     let instructorName = "Assigned Instructor";
@@ -373,6 +416,69 @@ export async function createStudent(req, res) {
         schedule,
       };
     });
+
+    if (amountPaid > 0 && result?.student?.id) {
+      try {
+        recordStudentPayment({
+          studentId: result.student.id,
+          studentName: result.student.name,
+          studentMobile: result.student.mobile,
+          packageName: result.student.package_name,
+          amount: amountPaid,
+          paymentMethod: req.body.paymentMethod || "Cash",
+          note: "Enrollment fee payment",
+          systemID: currentTenantId,
+        });
+      } catch (ledgerErr) {
+        console.warn("Notice: failed to record initial payment ledger entry:", ledgerErr.message);
+      }
+    }
+
+    const hasReferralOrDiscount =
+      discountSummary.discountAmount > 0 ||
+      Boolean(req.body.referredByStudentId) ||
+      Boolean(String(req.body.referredByName || "").trim()) ||
+      Boolean(String(req.body.couponCode || "").trim());
+
+    if (hasReferralOrDiscount && result?.student?.id) {
+      try {
+        let resolvedReferrerName = String(req.body.referredByName || "").trim() || null;
+        if (req.body.referredByStudentId && !resolvedReferrerName) {
+          const refStudent = await prisma.student.findFirst({
+            where: { id: req.body.referredByStudentId },
+            select: { name: true },
+          });
+          if (refStudent?.name) resolvedReferrerName = refStudent.name;
+        }
+
+        saveStudentReferralRecord(
+          {
+            studentId: result.student.id,
+            studentName: result.student.name,
+            referredByStudentId: req.body.referredByStudentId || null,
+            referredByName: resolvedReferrerName,
+            couponCode: req.body.couponCode || null,
+            discountType: discountSummary.discountType,
+            discountValue: discountSummary.discountValue,
+            discountAmount: discountSummary.discountAmount,
+            originalAmount: discountSummary.originalAmount,
+            finalAmount: discountSummary.finalAmount,
+            note: req.body.referralNote || "",
+          },
+          currentTenantId
+        );
+      } catch (crmErr) {
+        console.warn("Notice: failed to save referral/discount record:", crmErr.message);
+      }
+    }
+
+    if (req.body.enquiryId && result?.student?.id) {
+      try {
+        markEnquiryConverted(req.body.enquiryId, result.student.id, currentTenantId);
+      } catch (enqErr) {
+        console.warn("Notice: failed to mark enquiry converted:", enqErr.message);
+      }
+    }
 
     if (!result.skippedWhatsAppReason && (enableOnboardingMsg || enableReminderMsg || enableCompletionMsg)) {
       wakeMessageWorker();

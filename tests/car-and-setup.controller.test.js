@@ -11,14 +11,20 @@ const { getStatus } = await import(
 const { saveSchoolData, getSchoolData } = await import(
   "../main/server/controllers/data.setup/school.setup.js"
 );
-const { savePackageData } = await import(
-  "../main/server/controllers/data.setup/package.setup.js"
-);
+const {
+  deletePackageById,
+  getPackagesController,
+  savePackageData,
+  updatePackageById,
+} = await import("../main/server/controllers/data.setup/package.setup.js");
 const { createCar } = await import(
   "../main/server/controllers/car.controller/create.car.js"
 );
 const { getAllCars } = await import(
   "../main/server/controllers/car.controller/get.car.js"
+);
+const { updateCar, markCarServiceCompleted, deleteCar } = await import(
+  "../main/server/controllers/car.controller/update.car.js"
 );
 
 const TENANT = "school-setup-test";
@@ -90,6 +96,37 @@ describe("setup, package, and car controllers", () => {
     );
     assert.equal(updateRes.statusCode, 200);
     assert.match(updateRes.body.message, /updated/i);
+
+    const pkgId = updateRes.body.data.id;
+
+    // List packages with summary
+    const listPkgRes = createMockRes();
+    await als.run(TENANT, () => getPackagesController(createMockReq(), listPkgRes));
+    assert.equal(listPkgRes.statusCode, 200);
+    assert.equal(listPkgRes.body.summary.totalPackages, 1);
+    assert.equal(listPkgRes.body.summary.activePackages, 1);
+
+    // Update package name, price & active toggle by ID
+    const editRes = createMockRes();
+    await als.run(TENANT, () =>
+      updatePackageById(
+        createMockReq({
+          params: { id: pkgId },
+          body: { name: "Pro 30 Plus", price: 8500, duration: 35, isActive: false },
+        }),
+        editRes
+      )
+    );
+    assert.equal(editRes.statusCode, 200);
+    assert.equal(editRes.body.data.name, "Pro 30 Plus");
+    assert.equal(editRes.body.data.isActive, false);
+
+    // Delete package by ID cleanly
+    const delPkgRes = createMockRes();
+    await als.run(TENANT, () =>
+      deletePackageById(createMockReq({ params: { id: pkgId } }), delPkgRes)
+    );
+    assert.equal(delPkgRes.statusCode, 200);
   });
 
   it("creates cars, prevents duplicate plate numbers, and paginates list", async () => {
@@ -152,6 +189,52 @@ describe("setup, package, and car controllers", () => {
     assert.equal(listRes.body.pagination.totalCars, 2);
     const byPlate = Object.fromEntries(listRes.body.data.map((c) => [c.car_Number, c]));
     assert.equal(byPlate.MH01AA1111.status, "Available");
-    assert.equal(byPlate.MH01BB2222.status, "Maintenance");
+    assert.equal(byPlate.MH01BB2222.status, "Available");
+    assert.ok(byPlate.MH01BB2222.nextServiceDate);
+
+    // Update odometer, compliance & Maintenance override
+    const updRes = createMockRes();
+    await als.run(TENANT, () =>
+      updateCar(
+        createMockReq({
+          params: { id: byPlate.MH01BB2222.id },
+          body: {
+            odometerKm: 12500,
+            statusOverride: "Maintenance",
+            insuranceExpiry: new Date().toISOString().slice(0, 10),
+          },
+        }),
+        updRes
+      )
+    );
+    assert.equal(updRes.statusCode, 200);
+
+    const listAfterUpd = createMockRes();
+    await als.run(TENANT, () => getAllCars(createMockReq(), listAfterUpd));
+    const updCar = listAfterUpd.body.data.find((c) => c.car_Number === "MH01BB2222");
+    assert.equal(updCar.status, "Maintenance");
+    assert.equal(updCar.mileage, "12,500 km");
+    assert.equal(updCar.hasComplianceAlert, true);
+
+    // Log service completed -> Available again
+    const svcRes = createMockRes();
+    await als.run(TENANT, () =>
+      markCarServiceCompleted(
+        createMockReq({
+          params: { id: byPlate.MH01BB2222.id },
+          body: { odometerKm: 12540, serviceCost: 1800, serviceNote: "Oil change" },
+        }),
+        svcRes
+      )
+    );
+    assert.equal(svcRes.statusCode, 200);
+    assert.equal(svcRes.body.data.statusOverride, "Available");
+
+    // Delete car cleanly
+    const delRes = createMockRes();
+    await als.run(TENANT, () =>
+      deleteCar(createMockReq({ params: { id: byPlate.MH01AA1111.id } }), delRes)
+    );
+    assert.equal(delRes.statusCode, 200);
   });
 });

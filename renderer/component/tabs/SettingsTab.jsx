@@ -14,7 +14,13 @@ import {
   Upload,
   Lock,
   CheckCircle2,
+  FolderOpen,
+  RotateCcw,
+  Save,
+  AlertTriangle,
+  BookOpen,
 } from "lucide-react";
+import { UserManualSection } from "./UserManualSection";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -25,10 +31,32 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { TimePicker } from "@/components/ui/time-picker";
 
-export function SettingsTab() {
+function formatBytes(bytes) {
+  const num = Number(bytes || 0);
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatDateTime(isoString) {
+  if (!isoString) return "Never";
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return "Never";
+  return d.toLocaleString();
+}
+
+export function SettingsTab({ initialSection = null, onSectionHandled } = {}) {
   const { t } = useTranslation();
-  const [activeSection, setActiveSection] = useState('school');
+  const [activeSection, setActiveSection] = useState(initialSection || 'school');
 
   const [schoolData, setSchoolData] = useState({
     name: "Elite Driving School",
@@ -49,9 +77,48 @@ export function SettingsTab() {
   const [backingUp, setBackingUp] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [pendingRestoreFile, setPendingRestoreFile] = useState(null);
+  const [pendingLocalBackupName, setPendingLocalBackupName] = useState(null);
+  const [backupStatus, setBackupStatus] = useState(null);
+  const [backupPrefs, setBackupPrefs] = useState({
+    autoBackupEnabled: true,
+    maxBackups: 10,
+    customBackupDir: "",
+    reminderEnabled: true,
+    reminderIntervalDays: 7,
+  });
+  const [savingBackupPrefs, setSavingBackupPrefs] = useState(false);
+  const [runningLocalBackup, setRunningLocalBackup] = useState(false);
   const [waLockEnabled, setWaLockEnabled] = useState(null);
   const [licenseInfo, setLicenseInfo] = useState(null);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+      onSectionHandled?.();
+    }
+  }, [initialSection, onSectionHandled]);
+
+  const loadBackupStatus = async () => {
+    try {
+      const res = await fetchApi("/backup/status");
+      const data = await res.json();
+      if (data?.success && data?.data) {
+        setBackupStatus(data.data);
+        if (data.data.settings) {
+          setBackupPrefs({
+            autoBackupEnabled: data.data.settings.autoBackupEnabled ?? true,
+            maxBackups: data.data.settings.maxBackups ?? 10,
+            customBackupDir: data.data.settings.customBackupDir || "",
+            reminderEnabled: data.data.settings.reminderEnabled ?? true,
+            reminderIntervalDays: data.data.settings.reminderIntervalDays ?? 7,
+          });
+        }
+      }
+    } catch {
+      // Ignore transient errors on initial load
+    }
+  };
 
   useEffect(() => {
     fetchApi("/school-setup")
@@ -93,6 +160,8 @@ export function SettingsTab() {
         }
       })
       .catch(() => {});
+
+    loadBackupStatus();
   }, []);
 
   const handleDownloadBackup = async () => {
@@ -115,6 +184,7 @@ export function SettingsTab() {
       link.remove();
       URL.revokeObjectURL(url);
       toast.success("Database backup downloaded! Save or move it to your USB Pendrive.");
+      loadBackupStatus();
     } catch (err) {
       console.error("Backup download error:", err);
       toast.error("Error downloading database backup.");
@@ -124,21 +194,37 @@ export function SettingsTab() {
   };
 
   const handleConfirmRestore = async () => {
-    if (!pendingRestoreFile || restoring) return;
+    if ((!pendingRestoreFile && !pendingLocalBackupName) || restoring) return;
     setRestoring(true);
     try {
-      const formData = new FormData();
-      formData.append("dbfile", pendingRestoreFile);
-      const res = await fetchApi("/backup/restore", {
-        method: "POST",
-        body: formData,
-      });
+      let res;
+      if (pendingLocalBackupName) {
+        res = await fetchApi("/backup/restore-local", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: pendingLocalBackupName }),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("dbfile", pendingRestoreFile);
+        res = await fetchApi("/backup/restore", {
+          method: "POST",
+          body: formData,
+        });
+      }
       const data = await res.json();
       if (data.success) {
-        toast.success("Database restored successfully! Restarting application...");
+        toast.success(
+          data.safetyBackupFilename
+            ? `Database restored! Previous database saved as ${data.safetyBackupFilename}. Restarting...`
+            : "Database restored successfully! Restarting application..."
+        );
         setPendingRestoreFile(null);
+        setPendingLocalBackupName(null);
         if (window.ipc) {
-          setTimeout(() => window.ipc.send("restart-app"), 800);
+          setTimeout(() => window.ipc.send("restart-app"), 900);
+        } else {
+          loadBackupStatus();
         }
       } else {
         toast.error(data.message || "Failed to restore database.");
@@ -149,6 +235,119 @@ export function SettingsTab() {
     } finally {
       setRestoring(false);
     }
+  };
+
+  const handleRunLocalBackup = async () => {
+    if (runningLocalBackup) return;
+    setRunningLocalBackup(true);
+    try {
+      const res = await fetchApi("/backup/run", { method: "POST" });
+      const data = await res.json();
+      if (data?.success) {
+        if (data.data) setBackupStatus(data.data);
+        toast.success(data.message || "Safe backup created!");
+        if (data.backup?.customDirError) {
+          toast.warning(`Saved locally, but custom folder failed: ${data.backup.customDirError}`);
+        }
+      } else {
+        toast.error(data?.message || "Failed to create local backup.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to create local backup.");
+    } finally {
+      setRunningLocalBackup(false);
+    }
+  };
+
+  const saveBackupPrefsPayload = async (nextPrefs, successMessage = "Backup & reminder preferences saved!") => {
+    if (savingBackupPrefs) return false;
+    setSavingBackupPrefs(true);
+    try {
+      const res = await fetchApi("/backup/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextPrefs),
+      });
+      const data = await res.json();
+      if (data?.success) {
+        if (data.data) {
+          setBackupStatus(data.data);
+          if (data.data.settings) {
+            setBackupPrefs({
+              autoBackupEnabled: data.data.settings.autoBackupEnabled ?? true,
+              maxBackups: data.data.settings.maxBackups ?? 10,
+              customBackupDir: data.data.settings.customBackupDir || "",
+              reminderEnabled: data.data.settings.reminderEnabled ?? true,
+              reminderIntervalDays: data.data.settings.reminderIntervalDays ?? 7,
+            });
+          }
+        }
+        toast.success(successMessage);
+        return true;
+      } else {
+        toast.error(data?.message || "Failed to save backup preferences.");
+        return false;
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Network error while saving backup preferences.");
+      return false;
+    } finally {
+      setSavingBackupPrefs(false);
+    }
+  };
+
+  const handleChooseCustomBackupFolder = async () => {
+    if (!window.ipc?.invoke) {
+      toast.info("Enter your destination folder path below and click Redirect Route.");
+      return;
+    }
+    try {
+      const result = await window.ipc.invoke("select-backup-folder");
+      if (!result?.canceled && result?.path) {
+        const nextPrefs = { ...backupPrefs, customBackupDir: result.path };
+        setBackupPrefs(nextPrefs);
+        await saveBackupPrefsPayload(
+          nextPrefs,
+          `Local backup route redirected to ${result.path}`
+        );
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Could not open folder picker.");
+    }
+  };
+
+  const handleResetBackupRoute = async () => {
+    const nextPrefs = { ...backupPrefs, customBackupDir: "" };
+    setBackupPrefs(nextPrefs);
+    await saveBackupPrefsPayload(nextPrefs, "Backup route reset to default userData/backups folder.");
+  };
+
+  const handleOpenBackupFolder = async (folderPath) => {
+    try {
+      if (window.ipc?.invoke) {
+        const res = await window.ipc.invoke("open-backup-folder", folderPath);
+        if (res?.success) return;
+      }
+      const apiRes = await fetchApi("/backup/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderPath }),
+      });
+      const data = await apiRes.json().catch(() => ({}));
+      if (!apiRes.ok || data?.success === false) {
+        toast.error(data?.message || "Could not open backup folder.");
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error("Could not open backup folder.");
+    }
+  };
+
+  const handleSaveBackupPrefs = async () => {
+    await saveBackupPrefsPayload(backupPrefs);
   };
 
   const handleTestNotification = async () => {
@@ -251,6 +450,18 @@ export function SettingsTab() {
             >
               <Shield className="w-[18px] h-[18px] mr-3 shrink-0" />
               {t("Security")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('manual')}
+              className={`w-full flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                activeSection === 'manual'
+                  ? 'bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c]'
+                  : 'text-gray-600 dark:text-[#a8967b] hover:bg-gray-100 dark:hover:bg-[#232734]'
+              }`}
+            >
+              <BookOpen className="w-[18px] h-[18px] mr-3 shrink-0" />
+              {t("User Manual")}
             </button>
           </nav>
         </div>
@@ -384,26 +595,24 @@ export function SettingsTab() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
+                        <label htmlFor="workingStartTime" className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
                           {t("Work Start Time")}
                         </label>
-                        <input
-                          type="time"
+                        <TimePicker
+                          id="workingStartTime"
                           value={schoolData.workingStartTime}
-                          onChange={e => setSchoolData({ ...schoolData, workingStartTime: e.target.value })}
-                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                          onChange={val => setSchoolData({ ...schoolData, workingStartTime: val })}
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
+                        <label htmlFor="workingEndTime" className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
                           {t("Work End / Closing Time")}
                         </label>
-                        <input
-                          type="time"
+                        <TimePicker
+                          id="workingEndTime"
                           value={schoolData.workingEndTime}
-                          onChange={e => setSchoolData({ ...schoolData, workingEndTime: e.target.value })}
-                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                          onChange={val => setSchoolData({ ...schoolData, workingEndTime: val })}
                         />
                       </div>
 
@@ -411,17 +620,24 @@ export function SettingsTab() {
                         <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da] mb-1.5 whitespace-nowrap">
                           {t("Reminder Trigger Window")}
                         </label>
-                        <select
-                          value={schoolData.reminderBeforeMinutes}
-                          onChange={e => setSchoolData({ ...schoolData, reminderBeforeMinutes: parseInt(e.target.value, 10) })}
-                          className="w-full bg-white dark:bg-[#1e222d] border border-gray-300 dark:border-[#3a3d45] rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-[#f2e9de] focus:outline-none focus:ring-2 focus:ring-[#c1552c]"
+                        <Select
+                          value={String(schoolData.reminderBeforeMinutes ?? 60)}
+                          onValueChange={val => setSchoolData({ ...schoolData, reminderBeforeMinutes: parseInt(val, 10) })}
                         >
-                          <option value={30}>30 mins before closing</option>
-                          <option value={45}>45 mins before closing</option>
-                          <option value={60}>60 mins (1 hour) before closing</option>
-                          <option value={90}>90 mins (1.5 hours) before closing</option>
-                          <option value={120}>2 hours before closing</option>
-                        </select>
+                          <SelectTrigger className="w-full h-9 rounded-lg border-gray-300 dark:border-[#3a3d45] bg-white dark:bg-[#1e222d] text-sm text-gray-900 dark:text-[#f2e9de] focus:ring-[#c1552c]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent
+                            position="popper"
+                            className="w-[var(--radix-select-trigger-width)] bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] text-gray-900 dark:text-[#f2e9de]"
+                          >
+                            <SelectItem value="30">30 mins before closing</SelectItem>
+                            <SelectItem value="45">45 mins before closing</SelectItem>
+                            <SelectItem value="60">60 mins (1 hour) before closing</SelectItem>
+                            <SelectItem value="90">90 mins (1.5 hours) before closing</SelectItem>
+                            <SelectItem value="120">2 hours before closing</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   </div>
@@ -674,57 +890,380 @@ export function SettingsTab() {
             <div className="space-y-5">
               {/* Data Backup */}
               <div className="border border-gray-200 dark:border-[#2c3242] bg-gray-50/40 dark:bg-[#171a22]/60 rounded-xl p-5 sm:p-6">
-                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-                  <div className="flex items-start gap-4 min-w-0">
-                    <div className="w-10 h-10 bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-xl flex items-center justify-center shrink-0">
-                      <HardDriveDownload className="w-5 h-5" />
+                <div className="flex items-start gap-4">
+                  <div className="w-11 h-11 bg-[#c1552c]/10 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-xl flex items-center justify-center shrink-0">
+                    <HardDriveDownload className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-base font-bold text-gray-900 dark:text-[#f2e9de]">
+                      {t("Local Database Backup (Pendrive)")}
+                    </h3>
+                    <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1 leading-relaxed">
+                      {t("Your data is stored locally on this device. Save a snapshot to your local backup folder, export a copy to your USB Pendrive, or restore from a saved .db file.")}
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2.5 mt-4">
+                      <button
+                        type="button"
+                        onClick={handleRunLocalBackup}
+                        disabled={runningLocalBackup}
+                        className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg px-4 py-2 text-sm transition-colors shadow-sm disabled:opacity-60 cursor-pointer"
+                      >
+                        <Save className="w-4 h-4 shrink-0" />
+                        <span>{runningLocalBackup ? t("Backing up...") : t("Save Safe Backup")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadBackup}
+                        disabled={backingUp}
+                        className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#c1552c] hover:bg-[#a64724] text-white font-semibold rounded-lg px-4 py-2 text-sm transition-colors shadow-sm shadow-[#c1552c]/20 disabled:opacity-60 cursor-pointer"
+                      >
+                        <HardDriveDownload className="w-4 h-4 shrink-0" />
+                        <span>{backingUp ? t("Exporting...") : t("Sync to Pendrive")}</span>
+                      </button>
+
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        id="db-upload"
+                        className="hidden"
+                        accept=".db,.sqlite,application/octet-stream"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) {
+                            setPendingLocalBackupName(null);
+                            setPendingRestoreFile(file);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={restoring}
+                        className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-300 font-semibold rounded-lg px-4 py-2 text-sm transition-colors border border-rose-200 dark:border-rose-800/60 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 shrink-0" />
+                        <span>{restoring ? t("Restoring...") : t("Restore from Pendrive")}</span>
+                      </button>
                     </div>
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">
-                        {t("Local Database Backup (Pendrive)")}
-                      </h3>
-                      <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-1 leading-relaxed">
-                        {t("Your data is stored locally on this device. Download a backup file to save on your USB Pendrive, or restore from a saved .db backup.")}
+                  </div>
+                </div>
+
+                {/* Live Backup Status Summary */}
+                {backupStatus && (
+                  <div className="mt-5 pt-4 border-t border-gray-200 dark:border-[#2c3242] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-lg p-3">
+                      <p className="text-gray-500 dark:text-[#8a8d96] font-medium">{t("Database Size")}</p>
+                      <p className="font-bold text-gray-900 dark:text-[#f2e9de] mt-0.5">
+                        {formatBytes(backupStatus.dbSizeBytes)}
+                      </p>
+                    </div>
+                    <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-lg p-3">
+                      <p className="text-gray-500 dark:text-[#8a8d96] font-medium">{t("Last Auto-Backup")}</p>
+                      <p className="font-bold text-gray-900 dark:text-[#f2e9de] mt-0.5 truncate" title={formatDateTime(backupStatus.lastAutoBackupAt)}>
+                        {formatDateTime(backupStatus.lastAutoBackupAt)}
+                      </p>
+                    </div>
+                    <div className="bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] rounded-lg p-3">
+                      <p className="text-gray-500 dark:text-[#8a8d96] font-medium">{t("Last Manual / Safe Export")}</p>
+                      <p className="font-bold text-gray-900 dark:text-[#f2e9de] mt-0.5 truncate" title={formatDateTime(backupStatus.lastManualBackupAt)}>
+                        {formatDateTime(backupStatus.lastManualBackupAt)}
                       </p>
                     </div>
                   </div>
+                )}
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {/* Automatic Backup & Redirectable Route */}
+              <div className="border border-gray-200 dark:border-[#2c3242] bg-white dark:bg-[#1e222d] rounded-xl p-5 sm:p-6 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-gray-900 dark:text-[#f2e9de]">
+                      {t("Auto-Backup & Safe Storage Protection")}
+                    </h3>
+                    <p className="text-sm text-gray-500 dark:text-[#8a8d96] mt-0.5">
+                      {t("Automatically keeps rolling snapshots in your local backup folder and lets you redirect backups to any safe folder or USB drive.")}
+                    </p>
+                  </div>
+                  {(backupStatus?.activeBackupDir || backupStatus?.defaultBackupDir) && (
                     <button
                       type="button"
-                      onClick={handleDownloadBackup}
-                      disabled={backingUp}
-                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#c1552c] hover:bg-[#a64724] text-white font-semibold rounded-lg px-4 py-2.5 text-sm transition-colors shadow-sm shadow-[#c1552c]/20 disabled:opacity-60 cursor-pointer"
+                      onClick={() => handleOpenBackupFolder(backupStatus.activeBackupDir || backupStatus.defaultBackupDir)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg border border-gray-200 dark:border-[#2c3242] text-gray-700 dark:text-[#cfd3da] hover:bg-gray-50 dark:hover:bg-[#232734] transition-colors shrink-0 cursor-pointer"
                     >
-                      <HardDriveDownload className="w-4 h-4 shrink-0" />
-                      <span>{backingUp ? t("Exporting...") : t("Sync to Pendrive")}</span>
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>{t("Open Backup Folder")}</span>
                     </button>
+                  )}
+                </div>
 
+                {/* Active Local Backup Route Banner */}
+                {(backupStatus?.activeBackupDir || backupStatus?.defaultBackupDir) && (
+                  <div className="bg-gray-50 dark:bg-[#171a22] border border-gray-200 dark:border-[#2c3242] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs font-bold text-gray-800 dark:text-[#cfd3da]">
+                          {t("Active Local Backup Route")}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            backupStatus.isRedirected
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                              : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {backupStatus.isRedirected ? t("Redirected") : t("Default")}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenBackupFolder(backupStatus.activeBackupDir || backupStatus.defaultBackupDir)}
+                        className="text-left text-xs text-[#c1552c] hover:underline break-all cursor-pointer font-mono"
+                        title={t("Click to open folder")}
+                      >
+                        {backupStatus.activeBackupDir || backupStatus.defaultBackupDir}
+                      </button>
+                      {backupStatus.dbPath && (
+                        <p className="text-[11px] text-gray-500 dark:text-[#8a8d96] mt-1.5 break-all">
+                          <span className="font-semibold text-gray-700 dark:text-[#cfd3da]">{t("Database File:")} </span>
+                          <span className="font-mono">{backupStatus.dbPath}</span>
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] text-gray-500 dark:text-[#8a8d96]">
+                        <span className="font-semibold text-gray-700 dark:text-[#cfd3da]">{t("Folders:")}</span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] font-mono">auto/</span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] font-mono">manual/</span>
+                        <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1e222d] border border-gray-200 dark:border-[#2c3242] font-mono">pre-restore/</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleChooseCustomBackupFolder}
+                        disabled={savingBackupPrefs}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#c1552c]/10 hover:bg-[#c1552c]/20 text-[#c1552c] transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>{t("Redirect Route")}</span>
+                      </button>
+                      {backupStatus.isRedirected && (
+                        <button
+                          type="button"
+                          onClick={handleResetBackupRoute}
+                          disabled={savingBackupPrefs}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-[#2c3242] text-gray-600 dark:text-[#cfd3da] hover:bg-gray-100 dark:hover:bg-[#232734] transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {t("Reset Default")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="flex items-center justify-between gap-4 border border-gray-200 dark:border-[#2c3242] rounded-lg p-3.5">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                        {t("Daily Automatic Local Backup")}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                        {t("Save a clean SQLite snapshot every 24 hours automatically.")}
+                      </p>
+                    </div>
                     <input
-                      ref={fileInputRef}
-                      type="file"
-                      id="db-upload"
-                      className="hidden"
-                      accept=".db,.sqlite,application/octet-stream"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          setPendingRestoreFile(file);
-                        }
-                        e.target.value = "";
-                      }}
+                      type="checkbox"
+                      checked={backupPrefs.autoBackupEnabled}
+                      onChange={(e) => setBackupPrefs({ ...backupPrefs, autoBackupEnabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#c1552c] cursor-pointer shrink-0"
                     />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={restoring}
-                      className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 dark:text-rose-300 font-semibold rounded-lg px-4 py-2.5 text-sm transition-colors border border-rose-200 dark:border-rose-800/60 disabled:opacity-60 cursor-pointer"
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border border-gray-200 dark:border-[#2c3242] rounded-lg p-3.5">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                        {t("Rolling Backups to Keep")}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                        {t("Older automatic backups are pruned safely.")}
+                      </p>
+                    </div>
+                    <Select
+                      value={String(backupPrefs.maxBackups)}
+                      onValueChange={(val) => setBackupPrefs({ ...backupPrefs, maxBackups: Number(val) })}
                     >
-                      <Upload className="w-4 h-4 shrink-0" />
-                      <span>{restoring ? t("Restoring...") : t("Restore from Pendrive")}</span>
-                    </button>
+                      <SelectTrigger className="w-[120px] h-9 rounded-lg border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#171a22] text-sm text-gray-900 dark:text-[#f2e9de]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent
+                        position="popper"
+                        className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] text-gray-900 dark:text-[#f2e9de]"
+                      >
+                        {[5, 10, 15, 20, 30].map((count) => (
+                          <SelectItem key={count} value={String(count)}>
+                            {count} {t("files")}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border border-gray-200 dark:border-[#2c3242] rounded-lg p-3.5">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                        {t("Backup Reminder Alert")}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                        {t("Show a reminder banner & notification when a backup is due.")}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={backupPrefs.reminderEnabled}
+                      onChange={(e) => setBackupPrefs({ ...backupPrefs, reminderEnabled: e.target.checked })}
+                      className="w-4 h-4 accent-[#c1552c] cursor-pointer shrink-0"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 border border-gray-200 dark:border-[#2c3242] rounded-lg p-3.5">
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                        {t("Reminder Frequency")}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-[#8a8d96]">
+                        {t("How often to remind you if no safe backup is saved.")}
+                      </p>
+                    </div>
+                    <Select
+                      value={String(backupPrefs.reminderIntervalDays)}
+                      onValueChange={(val) => setBackupPrefs({ ...backupPrefs, reminderIntervalDays: Number(val) })}
+                      disabled={!backupPrefs.reminderEnabled}
+                    >
+                      <SelectTrigger className="w-[160px] h-9 rounded-lg border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#171a22] text-sm text-gray-900 dark:text-[#f2e9de]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent
+                        position="popper"
+                        className="bg-white dark:bg-[#1e222d] border-gray-200 dark:border-[#2c3242] text-gray-900 dark:text-[#f2e9de]"
+                      >
+                        <SelectItem value="1">{t("Daily (1 day)")}</SelectItem>
+                        <SelectItem value="3">{t("Every 3 days")}</SelectItem>
+                        <SelectItem value="7">{t("Weekly (7 days)")}</SelectItem>
+                        <SelectItem value="14">{t("Every 14 days")}</SelectItem>
+                        <SelectItem value="30">{t("Monthly (30 days)")}</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
+
+                {/* Redirect Local Backup Route (Custom Safe Folder) */}
+                <div className="space-y-2">
+                  <label className="block text-sm font-semibold text-gray-900 dark:text-[#f2e9de]">
+                    {t("Redirect Local Backup Route (Documents, Cloud Drive, or USB Pendrive)")}
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={backupPrefs.customBackupDir}
+                      onChange={(e) => setBackupPrefs({ ...backupPrefs, customBackupDir: e.target.value })}
+                      placeholder={t("e.g. /Users/name/Documents/SchoolDeskBackups")}
+                      className="flex-1 px-3 py-2 text-sm rounded-lg border border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#171a22] text-gray-900 dark:text-[#f2e9de]"
+                    />
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleChooseCustomBackupFolder}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-gray-200 dark:border-[#2c3242] bg-gray-50 dark:bg-[#232734] text-gray-800 dark:text-[#f2e9de] hover:bg-gray-100 dark:hover:bg-[#2c3242] cursor-pointer"
+                      >
+                        <FolderOpen className="w-4 h-4" />
+                        <span>{t("Choose Folder")}</span>
+                      </button>
+                      {backupPrefs.customBackupDir && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenBackupFolder(backupPrefs.customBackupDir)}
+                            className="px-3 py-2 text-sm font-medium rounded-lg border border-gray-200 dark:border-[#2c3242] text-gray-600 dark:text-[#cfd3da] hover:bg-gray-50 dark:hover:bg-[#232734] cursor-pointer"
+                          >
+                            {t("Open")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleResetBackupRoute}
+                            className="px-3 py-2 text-sm font-medium rounded-lg border border-rose-200 dark:border-rose-800/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                          >
+                            {t("Clear")}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  {backupStatus?.lastCustomBackupError && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1.5 mt-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t("Custom backup folder warning:")} {backupStatus.lastCustomBackupError}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveBackupPrefs}
+                    disabled={savingBackupPrefs}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#c1552c] hover:bg-[#a64724] text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{savingBackupPrefs ? t("Saving...") : t("Save Backup Preferences")}</span>
+                  </button>
+                </div>
+
+                {/* Saved Rolling Backups List */}
+                {backupStatus?.backups?.length > 0 && (
+                  <div className="pt-4 border-t border-gray-200 dark:border-[#2c3242]">
+                    <h4 className="text-sm font-bold text-gray-900 dark:text-[#f2e9de] mb-3">
+                      {t("Recent Local Backup Snapshots")} ({backupStatus.backups.length})
+                    </h4>
+                    <div className="divide-y divide-gray-100 dark:divide-[#2c3242] border border-gray-200 dark:border-[#2c3242] rounded-lg max-h-60 overflow-y-auto">
+                      {backupStatus.backups.map((b) => (
+                        <div key={b.filename} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-gray-900 dark:text-[#f2e9de] truncate">
+                                {b.filename}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                b.type === "pre-restore"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                                  : b.type === "manual"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                  : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              }`}>
+                                {b.type}
+                              </span>
+                            </div>
+                            <p className="text-gray-500 dark:text-[#8a8d96] mt-0.5">
+                              {b.subfolder ? `${b.subfolder}/ · ` : ""}{formatDateTime(b.createdAt)} · {formatBytes(b.sizeBytes)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPendingRestoreFile(null);
+                              setPendingLocalBackupName(b.filename);
+                            }}
+                            disabled={restoring}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-gray-200 dark:border-[#2c3242] text-gray-700 dark:text-[#cfd3da] hover:bg-gray-100 dark:hover:bg-[#232734] font-semibold shrink-0 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>{t("Restore")}</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* WhatsApp Setup Lock Status */}
@@ -798,16 +1337,19 @@ export function SettingsTab() {
 
         {/* Restore Confirmation Dialog */}
         <AlertDialog
-          open={Boolean(pendingRestoreFile)}
+          open={Boolean(pendingRestoreFile || pendingLocalBackupName)}
           onOpenChange={(open) => {
-            if (!open && !restoring) setPendingRestoreFile(null);
+            if (!open && !restoring) {
+              setPendingRestoreFile(null);
+              setPendingLocalBackupName(null);
+            }
           }}
         >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>{t("Restore Database Backup?")}</AlertDialogTitle>
               <AlertDialogDescription>
-                {t("Restoring")} <strong className="text-foreground">{pendingRestoreFile?.name}</strong> {t("will replace all current students, instructors, schedules, and settings on this device and restart the application. Make sure you have exported a backup first.")}
+                {t("Restoring")} <strong className="text-foreground">{pendingLocalBackupName || pendingRestoreFile?.name}</strong> {t("will replace all current students, instructors, schedules, and settings on this device and restart the application. A safety snapshot of your current database will be saved automatically before restoring.")}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -823,8 +1365,16 @@ export function SettingsTab() {
           </AlertDialogContent>
         </AlertDialog>
 
+        {/* User Manual & Software Handbook */}
+        {activeSection === 'manual' && (
+          <UserManualSection
+            schoolName={schoolData.name}
+            onEditSchoolProfile={() => setActiveSection('school')}
+          />
+        )}
+
         {/* Fallback for other sections */}
-        {activeSection !== 'school' && activeSection !== 'notifications' && activeSection !== 'billing' && activeSection !== 'security' && (
+        {activeSection !== 'school' && activeSection !== 'notifications' && activeSection !== 'billing' && activeSection !== 'security' && activeSection !== 'manual' && (
           <div className="h-full min-h-[400px] flex flex-col items-center justify-center text-gray-400 dark:text-[#5a5f6e]">
             <Settings className="w-12 h-12 mb-4 opacity-40" aria-hidden="true" />
             <h2 className="text-lg font-medium text-gray-600 dark:text-[#a8967b] capitalize">{activeSection} Preferences</h2>

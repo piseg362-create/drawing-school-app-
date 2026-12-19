@@ -1,11 +1,35 @@
 import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, User, Phone, Calendar, CreditCard, Car, UserCheck, Clock, MapPin, Receipt, CheckCircle, CircleDashed, Send } from "lucide-react";
+import {
+  ArrowLeft,
+  User,
+  Phone,
+  Calendar,
+  CreditCard,
+  Car,
+  UserCheck,
+  Clock,
+  MapPin,
+  Receipt,
+  CheckCircle,
+  CircleDashed,
+  Send,
+  FileCheck2,
+  Award,
+  Save,
+  CheckSquare,
+  IdCard,
+  Camera,
+} from "lucide-react";
 import { fetchApi } from "../../lib/api";
+import { readFileAsDataUrl } from "../../lib/studentPhoto";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { toast } from "sonner";
 import { SendLicenseTestModal } from "./SendLicenseTestModal";
+import { StudentIdCardModal } from "./StudentIdCardModal";
+import { StudentPhotoCropModal } from "./StudentPhotoCropModal";
+import { StudentCertificateModal } from "./StudentCertificateModal";
 
 export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
   const { t } = useTranslation();
@@ -14,6 +38,30 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
   const [loading, setLoading] = useState(true);
   const [isMarkingPaid, setIsMarkingPaid] = useState(false);
   const [isLicenseModalOpen, setIsLicenseModalOpen] = useState(false);
+  const [isIdCardModalOpen, setIsIdCardModalOpen] = useState(false);
+  const [isCertificateModalOpen, setIsCertificateModalOpen] = useState(false);
+  const [schoolInfo, setSchoolInfo] = useState(null);
+  const [documents, setDocuments] = useState({
+    llVerified: false,
+    llNumber: "",
+    llExpiryDate: "",
+    idProofVerified: false,
+    photosSubmitted: false,
+    form1aSubmitted: false,
+    docNotes: "",
+  });
+  const [skills, setSkills] = useState({});
+  const [milestones, setMilestones] = useState([]);
+  const [trainerRemarks, setTrainerRemarks] = useState("");
+  const [certificateIssuedAt, setCertificateIssuedAt] = useState(null);
+  const [photoDataUrl, setPhotoDataUrl] = useState(null);
+  const [referralInfo, setReferralInfo] = useState(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [cropSourceUrl, setCropSourceUrl] = useState(null);
+  const [attendanceSummary, setAttendanceSummary] = useState(null);
+  const [savingDocs, setSavingDocs] = useState(false);
+  const [savingProgress, setSavingProgress] = useState(false);
+  const [updatingRtoStatus, setUpdatingRtoStatus] = useState(false);
 
   // Sync state if initialStudent changes (e.g. parent refreshes)
   useEffect(() => {
@@ -21,14 +69,17 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
   }, [initialStudent]);
 
   useEffect(() => {
-    // We can fetch the schedules associated with this student
     const fetchSchedules = async () => {
       try {
-        const res = await fetchApi("/get-schedules"); // fetch all and filter, or add a specific route
+        const res = await fetchApi("/get-schedules");
         const data = await res.json();
         if (data && data.status) {
           const allSchedules = data.data || [];
-          setSchedules(allSchedules.filter(s => s.student_id === student.id));
+          setSchedules(
+            allSchedules.filter(
+              (s) => s.studentId === student.id || s.student_id === student.id
+            )
+          );
         }
       } catch (error) {
         console.error("Failed to fetch schedules:", error);
@@ -36,8 +87,71 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
         setLoading(false);
       }
     };
+
+    const fetchMeta = async () => {
+      try {
+        const [metaRes, schoolRes] = await Promise.all([
+          fetchApi(`/students/${student.id}/meta`),
+          fetchApi("/school-setup"),
+        ]);
+        const metaJson = await metaRes.json().catch(() => ({}));
+        if (metaJson?.status && metaJson?.data) {
+          setDocuments(metaJson.data.documents || {});
+          setSkills(metaJson.data.skills || {});
+          setMilestones(metaJson.data.milestones || []);
+          setTrainerRemarks(metaJson.data.trainerRemarks || "");
+          setCertificateIssuedAt(metaJson.data.certificateIssuedAt || null);
+          setPhotoDataUrl(metaJson.data.photoDataUrl || null);
+          setReferralInfo(metaJson.data.referralInfo || null);
+          setAttendanceSummary(metaJson.data.attendanceSummary || null);
+        }
+        const schoolJson = await schoolRes.json().catch(() => ({}));
+        if (schoolJson?.success && schoolJson?.data) {
+          setSchoolInfo(schoolJson.data);
+        }
+      } catch (error) {
+        console.error("Failed to fetch student metadata:", error);
+      }
+    };
+
     fetchSchedules();
+    fetchMeta();
   }, [student.id]);
+
+  const handleProfilePhotoChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || uploadingPhoto) return;
+    try {
+      const rawUrl = await readFileAsDataUrl(file);
+      setCropSourceUrl(rawUrl);
+    } catch (err) {
+      toast.error(err?.message || "Failed to load selected photo");
+    }
+  };
+
+  const handleSaveCroppedProfilePhoto = async (processedDataUrl) => {
+    if (uploadingPhoto) return;
+    setUploadingPhoto(true);
+    try {
+      const res = await fetchApi(`/students/${student.id}/photo`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ photoDataUrl: processedDataUrl }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.status) {
+        throw new Error(json?.message || "Failed to save student photo");
+      }
+      setPhotoDataUrl(json.data?.photoDataUrl || processedDataUrl);
+      setCropSourceUrl(null);
+      toast.success("Student photo updated!");
+    } catch (err) {
+      toast.error(err?.message || "Failed to upload photo");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const percentage = 100 - (student.Remaining_percentage || 0);
   
@@ -58,6 +172,93 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
   const radius = 36;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (courseProgress / 100) * circumference;
+
+  const docCompletedCount = [
+    documents.llVerified,
+    documents.idProofVerified,
+    documents.photosSubmitted,
+    documents.form1aSubmitted,
+  ].filter(Boolean).length;
+
+  const skillCompletedCount = milestones.filter((m) => Boolean(skills[m.key])).length;
+  const skillPercentage =
+    milestones.length > 0 ? Math.round((skillCompletedCount / milestones.length) * 100) : 0;
+
+  const handleSaveDocuments = async () => {
+    if (savingDocs) return;
+    setSavingDocs(true);
+    try {
+      const res = await fetchApi(`/students/${student.id}/documents`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(documents),
+      });
+      const data = await res.json();
+      if (data?.status) {
+        setDocuments(data.data.documents || documents);
+        toast.success("Document checklist saved!");
+        onUpdate?.(student);
+      } else {
+        toast.error(data?.message || "Failed to save documents");
+      }
+    } catch {
+      toast.error("Failed to save document checklist");
+    } finally {
+      setSavingDocs(false);
+    }
+  };
+
+  const handleSaveProgress = async (issuedAtOverride = undefined) => {
+    if (savingProgress) return;
+    setSavingProgress(true);
+    try {
+      const res = await fetchApi(`/students/${student.id}/progress`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          skills,
+          trainerRemarks,
+          ...(issuedAtOverride !== undefined ? { certificateIssuedAt: issuedAtOverride } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (data?.status) {
+        setSkills(data.data.skills || skills);
+        setCertificateIssuedAt(data.data.certificateIssuedAt || null);
+        toast.success("Training progress saved!");
+      } else {
+        toast.error(data?.message || "Failed to save training progress");
+      }
+    } catch {
+      toast.error("Failed to save training progress");
+    } finally {
+      setSavingProgress(false);
+    }
+  };
+
+  const handleUpdateLicenseStatus = async (status) => {
+    if (updatingRtoStatus) return;
+    setUpdatingRtoStatus(true);
+    try {
+      const res = await fetchApi(`/students/${student.id}/license-test-status`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (data?.status && data?.data) {
+        setStudent(data.data);
+        onUpdate?.(data.data);
+        toast.success(`License test marked as ${status}`);
+      } else {
+        toast.error(data?.message || "Failed to update license test status");
+      }
+    } catch {
+      toast.error("Failed to update license test status");
+    } finally {
+      setUpdatingRtoStatus(false);
+    }
+  };
 
   const markDueCompleted = async () => {
     try {
@@ -255,9 +456,29 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
         </button>
         <div className="flex-1 flex flex-wrap justify-between items-center gap-3 min-w-0">
           <div className="flex items-center space-x-3">
-            <div className="w-12 h-12 bg-orange-100 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-full flex items-center justify-center text-lg font-bold capitalize shrink-0">
-              {student.name.charAt(0)}
-            </div>
+            <label
+              title="Upload or change student photo"
+              className="relative group w-12 h-12 bg-orange-100 dark:bg-[#c1552c]/20 text-[#c1552c] rounded-full flex items-center justify-center text-lg font-bold capitalize shrink-0 overflow-hidden cursor-pointer border border-orange-200 dark:border-[#c1552c]/40"
+            >
+              {photoDataUrl ? (
+                <img
+                  src={photoDataUrl}
+                  alt={student.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span>{student.name.charAt(0)}</span>
+              )}
+              <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                <Camera className="w-4 h-4" />
+              </span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={handleProfilePhotoChange}
+              />
+            </label>
             <div>
               <h2 className="text-xl font-bold text-gray-900 dark:text-[#f2e9de] capitalize">{student.name}</h2>
               <p className="text-sm text-gray-500 flex items-center"><Phone className="w-3.5 h-3.5 mr-1" /> {student.mobile}</p>
@@ -272,6 +493,14 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
               {student.Enrollment_status}
             </span>
             <div className="flex flex-wrap items-center gap-2 sm:border-l sm:border-gray-200 dark:sm:border-[#3c445a] sm:pl-3">
+              <button
+                type="button"
+                onClick={() => setIsIdCardModalOpen(true)}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-900 hover:bg-black dark:bg-[#2a2f3d] dark:hover:bg-[#353b4d] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <IdCard className="w-3.5 h-3.5" />
+                <span>{t("Student ID Card")}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setIsLicenseModalOpen(true)}
@@ -386,11 +615,15 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                 <Car className="w-4 h-4 mr-1.5 text-[#c1552c]" /> Driving License Test
               </h3>
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                student.licenseTestDate
-                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300/40"
+                student.licenseTestStatus === "PASSED"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : student.licenseTestStatus === "RETEST" || student.licenseTestStatus === "FAILED"
+                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                  : student.licenseTestDate
+                  ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
                   : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400"
               }`}>
-                {student.licenseTestDate ? "SCHEDULED" : "NOT SET"}
+                {student.licenseTestDate ? (student.licenseTestStatus || "SCHEDULED") : "NOT SET"}
               </span>
             </div>
 
@@ -414,6 +647,24 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                     {student.licenseTestLocation || "RTO Driving Track"}
                   </span>
                 </div>
+
+                <div className="grid grid-cols-3 gap-1.5 pt-2">
+                  {["SCHEDULED", "PASSED", "RETEST"].map((statusOption) => (
+                    <button
+                      key={statusOption}
+                      type="button"
+                      disabled={updatingRtoStatus}
+                      onClick={() => handleUpdateLicenseStatus(statusOption)}
+                      className={`py-1 px-2 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${
+                        (student.licenseTestStatus || "SCHEDULED") === statusOption
+                          ? "bg-[#c1552c] text-white border-[#c1552c]"
+                          : "bg-gray-50 dark:bg-[#252a38] text-gray-600 dark:text-[#cfd3da] border-gray-200 dark:border-[#3a3d45] hover:border-[#c1552c]"
+                      }`}
+                    >
+                      {statusOption}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
               <p className="text-xs text-gray-500 dark:text-[#8a8d96] mb-2">
@@ -424,10 +675,84 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
             <button
               type="button"
               onClick={() => setIsLicenseModalOpen(true)}
-              className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-[#c1552c]/10 hover:bg-[#c1552c]/20 text-[#c1552c] border border-[#c1552c]/30 transition-colors"
+              className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-[#c1552c]/10 hover:bg-[#c1552c]/20 text-[#c1552c] border border-[#c1552c]/30 transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{student.licenseTestDate ? "Resend Test Date Alert" : "Schedule & Send Test Date"}</span>
+            </button>
+          </div>
+
+          {/* RTO Document Checklist Card */}
+          <div className="bg-white dark:bg-[#1e222d] p-5 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider">
+                <FileCheck2 className="w-4 h-4 mr-1.5 text-[#c1552c]" /> Document Checklist
+              </h3>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                docCompletedCount === 4
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+              }`}>
+                {docCompletedCount}/4 VERIFIED
+              </span>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              {[
+                { key: "llVerified", label: "Learner's License (LL) Verified" },
+                { key: "idProofVerified", label: "Aadhaar / ID Proof Verified" },
+                { key: "photosSubmitted", label: "Passport Photos Submitted" },
+                { key: "form1aSubmitted", label: "Form 1 / 1A Medical Submitted" },
+              ].map((docItem) => (
+                <label
+                  key={docItem.key}
+                  className="flex items-center gap-2.5 p-2 rounded-lg bg-gray-50 dark:bg-[#252a38] border border-gray-100 dark:border-[#2c3242] cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(documents[docItem.key])}
+                    onChange={(e) =>
+                      setDocuments((prev) => ({ ...prev, [docItem.key]: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-[#c1552c] cursor-pointer"
+                  />
+                  <span className="font-medium text-gray-800 dark:text-[#f2e9de]">
+                    {docItem.label}
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-500 mb-1">LL Number</label>
+                <input
+                  type="text"
+                  value={documents.llNumber || ""}
+                  onChange={(e) => setDocuments((prev) => ({ ...prev, llNumber: e.target.value }))}
+                  placeholder="MH12-LL-XXXX"
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] text-gray-900 dark:text-[#f2e9de]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-gray-500 mb-1">LL Expiry</label>
+                <input
+                  type="date"
+                  value={documents.llExpiryDate || ""}
+                  onChange={(e) => setDocuments((prev) => ({ ...prev, llExpiryDate: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] text-gray-900 dark:text-[#f2e9de]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSaveDocuments}
+              disabled={savingDocs}
+              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-lg bg-gray-900 hover:bg-black dark:bg-[#c1552c] dark:hover:bg-[#a64724] text-white transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingDocs ? "Saving..." : "Save Document Checklist"}</span>
             </button>
           </div>
         </div>
@@ -486,6 +811,21 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                 style={{ width: `${Math.min(percentage, 100)}%` }}
               ></div>
             </div>
+            {referralInfo && (
+              <div className="mt-3 pt-3 border-t border-gray-100 dark:border-[#2c3242] flex flex-wrap items-center gap-2 text-xs">
+                {referralInfo.referredByName && (
+                  <span className="px-2.5 py-1 rounded-full bg-orange-50 dark:bg-[#c1552c]/15 text-[#c1552c] font-semibold">
+                    Referred by: {referralInfo.referredByName}
+                  </span>
+                )}
+                {Number(referralInfo.discountAmount || 0) > 0 && (
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 font-semibold">
+                    Discount Applied: -₹{referralInfo.discountAmount}
+                    {referralInfo.couponCode ? ` (${referralInfo.couponCode})` : ""}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Timetable / Schedule */}
@@ -505,8 +845,8 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                         <Clock className="w-4 h-4" />
                       </div>
                       <div>
-                        <p className="font-semibold text-gray-900 dark:text-white">{sch.Batch_time}</p>
-                        <p className="text-xs text-gray-500">Duration: {sch.Duration_time}</p>
+                        <p className="font-semibold text-gray-900 dark:text-white">{sch.Batch_time || sch.time}</p>
+                        <p className="text-xs text-gray-500">Duration: {sch.Duration_time || sch.duration}</p>
                       </div>
                     </div>
                   </div>
@@ -517,6 +857,100 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
                 <p className="text-sm text-gray-500">No active schedule assigned yet.</p>
               </div>
             )}
+          </div>
+
+          {/* Training Progress & Completion Certificate */}
+          <div className="bg-white dark:bg-[#1e222d] p-6 rounded-xl border border-gray-200 dark:border-[#2c3242] shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-gray-900 dark:text-[#f2e9de] flex items-center uppercase tracking-wider text-xs">
+                  <CheckSquare className="w-4 h-4 mr-2 text-[#c1552c]" /> {t("Training Progress & Milestones")}
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-[#8a8d96] mt-1">
+                  {attendanceSummary
+                    ? `${attendanceSummary.presentCount} session(s) attended${
+                        attendanceSummary.packageDuration
+                          ? ` out of ${attendanceSummary.packageDuration} days`
+                          : ""
+                      } · ${skillCompletedCount}/${milestones.length || 8} skills verified`
+                    : `${skillCompletedCount}/${milestones.length || 8} skills verified`}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsCertificateModalOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#c1552c] hover:bg-[#a64724] text-white shadow-sm cursor-pointer shrink-0"
+              >
+                <Award className="w-4 h-4" />
+                <span>{t("Generate Certificate (5 Templates)")}</span>
+              </button>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs font-semibold mb-1.5">
+                <span className="text-gray-700 dark:text-[#cfd3da]">Practical Skill Mastery</span>
+                <span className="text-[#c1552c]">{skillPercentage}%</span>
+              </div>
+              <div className="w-full bg-gray-200 dark:bg-[#2c3242] rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-[#c1552c] h-2 rounded-full transition-all duration-500"
+                  style={{ width: `${skillPercentage}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {milestones.map((m) => (
+                <label
+                  key={m.key}
+                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                    skills[m.key]
+                      ? "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-900 dark:text-emerald-200"
+                      : "bg-gray-50 dark:bg-[#252a38] border-gray-100 dark:border-[#2c3242] text-gray-700 dark:text-[#cfd3da]"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(skills[m.key])}
+                    onChange={(e) =>
+                      setSkills((prev) => ({ ...prev, [m.key]: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-[#c1552c] cursor-pointer"
+                  />
+                  <span className="font-medium">{m.label}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-gray-700 dark:text-[#cfd3da]">
+                Instructor Remarks (printed on certificate)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={trainerRemarks}
+                  onChange={(e) => setTrainerRemarks(e.target.value)}
+                  placeholder="e.g. Confident in city traffic and reverse parking."
+                  className="flex-1 px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-[#3a3d45] bg-gray-50 dark:bg-[#171a22] text-gray-900 dark:text-[#f2e9de]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleSaveProgress()}
+                  disabled={savingProgress}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-gray-900 hover:bg-black dark:bg-[#2a2f3d] dark:hover:bg-[#353b4d] text-white disabled:opacity-60 cursor-pointer shrink-0"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingProgress ? "Saving..." : "Save Progress"}</span>
+                </button>
+              </div>
+              {certificateIssuedAt && (
+                <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  Certificate last generated on {new Date(certificateIssuedAt).toLocaleString()}
+                </p>
+              )}
+            </div>
           </div>
 
         </div>
@@ -532,6 +966,41 @@ export function StudentProfile({ student: initialStudent, onBack, onUpdate }) {
             setStudent(updated);
             if (onUpdate) onUpdate(updated);
           }}
+        />
+      )}
+
+      {/* Student Photo Identity Card Modal */}
+      {isIdCardModalOpen && (
+        <StudentIdCardModal
+          isOpen={isIdCardModalOpen}
+          student={student}
+          onPhotoUpdated={(nextPhoto) => setPhotoDataUrl(nextPhoto)}
+          onClose={() => setIsIdCardModalOpen(false)}
+        />
+      )}
+
+      {/* Crop & Resize Student Photo Modal */}
+      <StudentPhotoCropModal
+        isOpen={Boolean(cropSourceUrl)}
+        initialImageSrc={cropSourceUrl}
+        isSaving={uploadingPhoto}
+        onClose={() => setCropSourceUrl(null)}
+        onApply={handleSaveCroppedProfilePhoto}
+      />
+
+      {/* 5-Template Completion Certificate Generator Modal */}
+      {isCertificateModalOpen && (
+        <StudentCertificateModal
+          isOpen={isCertificateModalOpen}
+          onClose={() => setIsCertificateModalOpen(false)}
+          student={student}
+          schoolInfo={schoolInfo}
+          skills={skills}
+          milestones={milestones}
+          attendanceSummary={attendanceSummary}
+          trainerRemarks={trainerRemarks}
+          photoDataUrl={photoDataUrl}
+          onIssued={(nowIso) => handleSaveProgress(nowIso)}
         />
       )}
     </div>

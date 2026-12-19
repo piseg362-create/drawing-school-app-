@@ -9,6 +9,7 @@ import {
   getEmployeeAttendance,
   markEmployeeAttendance,
   markAllEmployeesAttendance,
+  markMissedEmployeeAttendance,
   getEmployeeAttendanceSummary,
   getEmployeeMonthlyAttendanceMatrix,
   getAttendanceReminderStatus,
@@ -33,6 +34,7 @@ app.put("/update-instructor/:id", updateInstructor)
 app.get("/employee-attendance", getEmployeeAttendance)
 app.post("/mark-employee-attendance", markEmployeeAttendance)
 app.post("/mark-all-employees-attendance", markAllEmployeesAttendance)
+app.post("/mark-missed-employee-attendance", markMissedEmployeeAttendance)
 app.get("/employee-attendance-summary", getEmployeeAttendanceSummary)
 app.get("/employee-monthly-attendance-matrix", getEmployeeMonthlyAttendanceMatrix)
 

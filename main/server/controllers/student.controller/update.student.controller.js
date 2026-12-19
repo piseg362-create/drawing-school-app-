@@ -1,11 +1,14 @@
-import prisma from "../../config/database.js";
+import prisma, { als } from "../../config/database.js";
 import { wakeMessageWorker } from "../../../worker/messageWorker.js";
+import { recordStudentPayment } from "../../services/financeService.js";
 
 export async function updateStudent(req, res) {
   try {
     const { id } = req.params;
     const data = req.body;
     
+    const beforeStudent = await prisma.student.findUnique({ where: { id } });
+
     const updated = await prisma.student.update({
       where: { id },
       data: {
@@ -21,6 +24,28 @@ export async function updateStudent(req, res) {
         address: data.address
       }
     });
+
+    if (
+      beforeStudent &&
+      data.Amount_paid !== undefined &&
+      Number(data.Amount_paid) > Number(beforeStudent.Amount_paid || 0)
+    ) {
+      const delta = Number(data.Amount_paid) - Number(beforeStudent.Amount_paid || 0);
+      try {
+        recordStudentPayment({
+          studentId: updated.id,
+          studentName: updated.name,
+          studentMobile: updated.mobile,
+          packageName: updated.package_name,
+          amount: delta,
+          paymentMethod: data.paymentMethod || "Cash",
+          note: "Updated fee payment",
+          systemID: als.getStore() || updated.systemID || null,
+        });
+      } catch (ledgerErr) {
+        console.warn("Notice: failed to record updated payment delta:", ledgerErr.message);
+      }
+    }
 
     // If student course is marked Completed, expedite course completion message immediately
     if (data.Enrollment_status && data.Enrollment_status.toLowerCase() === "completed") {

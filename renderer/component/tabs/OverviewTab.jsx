@@ -138,7 +138,7 @@ export function OverviewTab({ onNavigate }) {
       id: "collect-fees",
       label: "Collect Fees",
       meta: data.studentsWithDueCount > 0 ? `${data.pendingAmount} due` : "All settled",
-      onClick: () => onNavigate && onNavigate("students"),
+      onClick: () => onNavigate && onNavigate("finance", "outstanding"),
       cardClass:
         "bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400 hover:bg-green-100 dark:hover:bg-green-900/40 border-green-100 dark:border-green-900/30",
       icon: (
@@ -307,7 +307,7 @@ export function OverviewTab({ onNavigate }) {
             }`}
             onClick={() => {
               if (stat.isWhatsApp && onNavigate) onNavigate("messages");
-              if (stat.isFees && onNavigate) onNavigate("students");
+              if (stat.isFees && onNavigate) onNavigate("finance", "outstanding");
             }}
           >
             <div className="flex-1 min-w-0 pr-2">

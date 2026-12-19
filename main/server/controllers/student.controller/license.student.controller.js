@@ -1,6 +1,14 @@
-import prisma from "../../config/database.js";
+import prisma, { als } from "../../config/database.js";
 import { getWhatsAppSendingBlockReason } from "../../config/whatsappPolicy.js";
 import { wakeMessageWorker } from "../../../worker/messageWorker.js";
+import {
+  TRAINING_MILESTONES,
+  getBulkStudentMeta,
+  getStudentMeta,
+  saveStudentDocuments,
+  saveStudentProgress,
+} from "../../services/studentMetaService.js";
+import { getStudentReferralRecord } from "../../services/crmService.js";
 
 const TEMPLATE_BODIES = {
   en: "Driving License Test Schedule Notification\n\nHello {{1}},\n\nYour RTO Driving License Test has been scheduled by {{2}}.\n\nTest Date: {{3}}\nReporting Time: {{4}}\nLocation / Track: {{5}}\nDocuments Required: {{6}}\n\nPlease reach 15 minutes before your scheduled time. Drive safely and all the best!\n\nRegards,\n{{2}} Team.",
@@ -201,6 +209,216 @@ export async function updateLicenseTestStatus(req, res) {
     return res.status(500).json({
       status: false,
       message: error.message || "Failed to update license test status",
+    });
+  }
+}
+
+export async function getRtoTestPipeline(req, res) {
+  try {
+    const filter = String(req.query.filter || "all").toLowerCase();
+    const search = String(req.query.search || "").trim().toLowerCase();
+    const systemId = als.getStore() || req.headers["x-system-id"] || null;
+
+    const students = await prisma.student.findMany({
+      orderBy: [{ licenseTestDate: "asc" }, { createdAt: "desc" }],
+      include: {
+        instructor: { select: { id: true, name: true } },
+        car: { select: { id: true, name: true } },
+      },
+    });
+
+    const metaMap = getBulkStudentMeta(
+      students.map((s) => s.id),
+      systemId
+    );
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const nextWeek = new Date(today);
+    nextWeek.setDate(nextWeek.getDate() + 7);
+
+    const counts = {
+      total: students.length,
+      today: 0,
+      upcoming: 0,
+      passed: 0,
+      failed: 0,
+      unscheduled: 0,
+    };
+
+    const enriched = students.map((student) => {
+      const meta = metaMap.get(student.id) || getStudentMeta(student.id, systemId);
+      const testStatus = student.licenseTestDate
+        ? String(student.licenseTestStatus || "SCHEDULED").toUpperCase()
+        : "UNSCHEDULED";
+
+      const testDateObj = student.licenseTestDate ? new Date(student.licenseTestDate) : null;
+      const isTodayTest =
+        Boolean(testDateObj) && testDateObj >= today && testDateObj < tomorrow;
+      const isUpcomingTest =
+        Boolean(testDateObj) &&
+        testDateObj >= today &&
+        (testStatus === "SCHEDULED" || testStatus === "RETEST");
+
+      if (testStatus === "PASSED") counts.passed++;
+      else if (testStatus === "FAILED" || testStatus === "RETEST") counts.failed++;
+      else if (!student.licenseTestDate) counts.unscheduled++;
+      if (isTodayTest) counts.today++;
+      if (isUpcomingTest) counts.upcoming++;
+
+      return {
+        ...student,
+        effectiveTestStatus: testStatus,
+        isTodayTest,
+        isUpcomingTest,
+        isThisWeek: Boolean(testDateObj) && testDateObj >= today && testDateObj <= nextWeek,
+        documents: meta.documents,
+        documentStats: meta.documentStats,
+        skillStats: meta.skillStats,
+      };
+    });
+
+    const filtered = enriched.filter((item) => {
+      if (search) {
+        const matchesSearch =
+          item.name?.toLowerCase().includes(search) ||
+          item.mobile?.toLowerCase().includes(search) ||
+          item.licenseTestLocation?.toLowerCase().includes(search);
+        if (!matchesSearch) return false;
+      }
+
+      if (filter === "today") return item.isTodayTest;
+      if (filter === "upcoming") return item.isUpcomingTest;
+      if (filter === "passed") return item.effectiveTestStatus === "PASSED";
+      if (filter === "failed") {
+        return item.effectiveTestStatus === "FAILED" || item.effectiveTestStatus === "RETEST";
+      }
+      if (filter === "unscheduled") return !item.licenseTestDate;
+      return true;
+    });
+
+    return res.status(200).json({
+      status: true,
+      counts,
+      data: filtered,
+    });
+  } catch (error) {
+    console.error("Error loading RTO test pipeline:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to load RTO test pipeline",
+    });
+  }
+}
+
+export async function getStudentProfileMeta(req, res) {
+  try {
+    const { id } = req.params;
+    const systemId = als.getStore() || req.headers["x-system-id"] || null;
+
+    const student = await prisma.student.findFirst({ where: { id } });
+    if (!student) {
+      return res.status(404).json({ status: false, message: "Student not found." });
+    }
+
+    const [meta, attendanceRecords, pkg] = await Promise.all([
+      Promise.resolve(getStudentMeta(id, systemId)),
+      prisma.studentAttendance.findMany({
+        where: { studentId: id },
+        select: { status: true, date: true },
+      }),
+      student.packageId
+        ? prisma.package.findFirst({ where: { id: student.packageId } })
+        : Promise.resolve(null),
+    ]);
+
+    const presentCount = attendanceRecords.filter((a) => a.status === "PRESENT").length;
+    const absentCount = attendanceRecords.filter((a) => a.status === "ABSENT").length;
+    const referralInfo = getStudentReferralRecord(id, systemId || student.systemID);
+
+    return res.status(200).json({
+      status: true,
+      data: {
+        ...meta,
+        referralInfo,
+        milestones: TRAINING_MILESTONES,
+        attendanceSummary: {
+          presentCount,
+          absentCount,
+          totalMarked: attendanceRecords.length,
+          packageDuration: pkg?.duration || null,
+        },
+      },
+    });
+  } catch (error) {
+    console.error("Error loading student profile meta:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to load student metadata",
+    });
+  }
+}
+
+export async function updateStudentDocuments(req, res) {
+  try {
+    const { id } = req.params;
+    const systemId = als.getStore() || req.headers["x-system-id"] || null;
+
+    const student = await prisma.student.findFirst({ where: { id } });
+    if (!student) {
+      return res.status(404).json({ status: false, message: "Student not found." });
+    }
+
+    const updated = saveStudentDocuments(id, req.body || {}, systemId || student.systemID);
+    return res.status(200).json({
+      status: true,
+      message: "Document checklist saved!",
+      data: updated,
+    });
+  } catch (error) {
+    console.error("Error saving student documents:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to save document checklist",
+    });
+  }
+}
+
+export async function updateStudentProgress(req, res) {
+  try {
+    const { id } = req.params;
+    const systemId = als.getStore() || req.headers["x-system-id"] || null;
+
+    const student = await prisma.student.findFirst({ where: { id } });
+    if (!student) {
+      return res.status(404).json({ status: false, message: "Student not found." });
+    }
+
+    const updated = saveStudentProgress(
+      id,
+      {
+        skills: req.body?.skills,
+        trainerRemarks: req.body?.trainerRemarks,
+        certificateIssuedAt: req.body?.certificateIssuedAt,
+      },
+      systemId || student.systemID
+    );
+
+    return res.status(200).json({
+      status: true,
+      message: "Training progress saved!",
+      data: {
+        ...updated,
+        milestones: TRAINING_MILESTONES,
+      },
+    });
+  } catch (error) {
+    console.error("Error saving student progress:", error);
+    return res.status(500).json({
+      status: false,
+      message: error.message || "Failed to save training progress",
     });
   }
 }

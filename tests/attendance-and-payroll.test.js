@@ -13,6 +13,7 @@ const {
 const {
   getEmployeeAttendance,
   markEmployeeAttendance,
+  markMissedEmployeeAttendance,
 } = await import("../main/server/controllers/instructor.controller/attendance.employee.js");
 const { calculateEmployeeSalary } = await import(
   "../main/server/controllers/instructor.controller/payroll.employee.js"
@@ -189,5 +190,91 @@ describe("attendance and payroll controllers", () => {
     );
     assert.equal(paidLeaveSal.statusCode, 200);
     assert.equal(paidLeaveSal.body.data.salaryBreakdown.earnedSalary, 2500);
+  });
+
+  it("backfills missed employee attendance range without clobbering marked days unless overwriteExisting is true", async () => {
+    // Validations
+    const badRangeRes = createMockRes();
+    await als.run(TENANT, () =>
+      markMissedEmployeeAttendance(
+        createMockReq({
+          body: {
+            instructorId: instructor.id,
+            startDate: "2026-12-10",
+            endDate: "2026-12-08",
+            status: "PRESENT",
+          },
+        }),
+        badRangeRes
+      )
+    );
+    assert.equal(badRangeRes.statusCode, 400);
+
+    // First pre-mark 2026-12-12 as ABSENT so we can verify overwriteExisting=false preserves it
+    await als.run(TENANT, () =>
+      markEmployeeAttendance(
+        createMockReq({ body: { instructorId: instructor.id, date: "2026-12-12", status: "ABSENT" } }),
+        createMockRes()
+      )
+    );
+
+    // Backfill 2026-12-11 .. 2026-12-13 as PRESENT (overwriteExisting = false)
+    const backfillRes = createMockRes();
+    await als.run(TENANT, () =>
+      markMissedEmployeeAttendance(
+        createMockReq({
+          body: {
+            instructorId: instructor.id,
+            startDate: "2026-12-11",
+            endDate: "2026-12-13",
+            status: "PRESENT",
+            note: "Missed field log",
+            overwriteExisting: false,
+          },
+        }),
+        backfillRes
+      )
+    );
+    assert.equal(backfillRes.statusCode, 200);
+    assert.equal(backfillRes.body.data.totalDays, 3);
+    assert.equal(backfillRes.body.data.created, 2); // 11th & 13th created
+    assert.equal(backfillRes.body.data.skipped, 1); // 12th preserved
+
+    // Now overwriteExisting = true updates 12th to PRESENT
+    const overwriteRes = createMockRes();
+    await als.run(TENANT, () =>
+      markMissedEmployeeAttendance(
+        createMockReq({
+          body: {
+            instructorId: instructor.id,
+            startDate: "2026-12-12",
+            endDate: "2026-12-12",
+            status: "PRESENT",
+            overwriteExisting: true,
+          },
+        }),
+        overwriteRes
+      )
+    );
+    assert.equal(overwriteRes.statusCode, 200);
+    assert.equal(overwriteRes.body.data.updated, 1);
+
+    // Verify payroll calculation reflects the 3 newly added PRESENT days (prev 1.5 + 3 = 4.5 effective days -> 4500)
+    const updatedSalaryRes = createMockRes();
+    await als.run(TENANT, () =>
+      calculateEmployeeSalary(
+        createMockReq({
+          query: {
+            instructorId: instructor.id,
+            month: "2026-12",
+            calculationBasis: "30_days",
+            includeLeavesAsPaid: "false",
+          },
+        }),
+        updatedSalaryRes
+      )
+    );
+    assert.equal(updatedSalaryRes.statusCode, 200);
+    assert.equal(updatedSalaryRes.body.data.salaryBreakdown.earnedSalary, 4500);
   });
 });
